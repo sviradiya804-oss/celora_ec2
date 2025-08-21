@@ -56,7 +56,7 @@ const checkPermission = (action) => {
       // 📦 Get the resource from request params
       const resource = req.params.indexName;
       console.log('Resource from req.params.indexName:', resource);
-
+      console.log(user.role.permissions, 'User role permissions');
       const rolePermissions = user.role?.permissions;
 
       if (!Array.isArray(rolePermissions)) {
