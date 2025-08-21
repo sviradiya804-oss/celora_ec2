@@ -1372,14 +1372,22 @@ const schemas = {
     Mobilenumber: { type: String },
     companyname: { type: String, required: true }, // Retailer's company name
     ownername: { type: String, required: true }, // Owner's name
-    BusinessType: { type: String,enum:['Manufacturer','Wholesaler','retailer','Others'] }, // Business address
+    BusinessType: { type: String, enum: ['Manufacturer', 'Wholesaler', 'retailer', 'Others'] }, // Business address
     Comapnyemail: { type: String, required: true, unique: true },
-   websiteUrl: { type: String }, // Website URL
-   identityproofUrl: { type: String }, // URL for identity proof
-   companylicenceUrl: { type: String }, // URL for company license
-   status: { type: String, enum: ['Pending', 'Allowed', 'Denied'], default: 'Pending' },
-   accountStatus: { type: String, enum: ['Active', 'Inactive'], default: 'Active' },
-   selectedCoupon: { type: mongoose.Schema.Types.ObjectId, ref: 'coupon' }, // Optional
+    websiteUrl: { type: String }, // Website URL
+    identityproofUrl: { type: String }, // URL for identity proof
+    companylicenceUrl: { type: String }, // URL for company license
+    status: { type: String, enum: ['Pending', 'Allowed', 'Denied'], default: 'Pending' },
+    selectedCoupon: { type: mongoose.Schema.Types.ObjectId, ref: 'coupon' }, // Optional
+    couponDetails: {
+      couponCode: { type: String },
+      discountType: { type: String, enum: ['Percentage', 'Flat'] },
+      discountValue: { type: Number },
+      minimumAmount: { type: Number },
+      validFrom: { type: Date },
+      validTo: { type: Date },
+      isActive: { type: Boolean, default: true }
+    },
     createdOn: { type: Date, default: Date.now }, // Timestamp of creation
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     updatedOn: { type: Date },
