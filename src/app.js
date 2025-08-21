@@ -1,0 +1,132 @@
+require('dotenv').config();
+require("./cron/exchangeRateCron");
+const { startAbandonedCartCleanup } = require("./cron/abandonedCartCleanup");
+const express = require('express');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const mongoSanitize = require('express-mongo-sanitize');
+const xss = require('xss-clean');
+const hpp = require('hpp');
+const cors = require('cors');
+const morgan = require('morgan');
+const errorHandler = require('./middlewares/errorMiddleware');
+const authRoutes = require('./routes/authRoutes');
+const swaggerUi = require('swagger-ui-express');
+const YAML = require('yamljs');
+const fs = require('fs');
+const path = require('path');
+const passport = require('passport');
+require('./strategy/googleStrategy'); // Load strategy
+
+const swaggerPath = path.resolve(__dirname, '../swagger.yaml');
+const healthRouter = require('./routes/health');
+const verifyRoute = require('./routes/verify');
+const sitemapRoute = require("./routes/sitemapRoute");
+const robotsRoute = require("./routes/robotsRoute");
+const wishlistRoute = require('./routes/wishlistRoute');
+const exportRoutes = require('./routes/exportRoutes');
+const paymentRoutes = require('./routes/payment')
+const cartRoutes = require('./routes/cart');
+const orderRoutes = require('./routes/order');
+const customerOrderRoutes = require('./routes/customerOrder');
+const dashboardRoutes = require("./routes/dashboard");
+const logRoutes = require('./routes/adminLogRoutes');
+const testEmailRoutes = require('./routes/testEmailRoutes');
+const diamondRateRoute = require('./routes/diamondrateimportRoute');
+
+const swaggerDocument = YAML.parse(fs.readFileSync(swaggerPath, 'utf8'));
+const client = require('prom-client');
+const protect = require('./middlewares/protect');
+client.collectDefaultMetrics();
+
+// Create custom counters if needed
+const httpRequestCounter = new client.Counter({
+  name: 'http_requests_total',
+  help: 'Total number of HTTP requests',
+  labelNames: ['method', 'route', 'status_code']
+});
+
+const app = express();
+
+// Middlewares
+app.use(helmet());
+
+// Mount webhook route FIRST before JSON middleware
+app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
+
+// JSON parser for all other routes
+app.use(express.json());
+
+app.use(mongoSanitize());
+app.use(xss());
+app.use(hpp());
+
+// Allow all origins for CORS
+// Configure CORS to allow all origins
+app.use(cors({
+  origin: '*',
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+  credentials: true
+}));
+app.use(morgan('dev'));
+
+const limiter = rateLimit({
+  windowMs: process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000,
+  max: process.env.RATE_LIMIT_MAX || 100
+});
+app.use(limiter);
+// Middleware to increment counter
+app.use((req, res, next) => {
+  res.on('finish', () => {
+    httpRequestCounter.labels(req.method, req.path, res.statusCode).inc();
+  });
+  next();
+});
+
+// Swagger Docs
+app.get('/swagger.yaml', (req, res) => {
+  res.sendFile(path.resolve(__dirname, '../swagger.yaml'));
+});
+
+app.use(
+  '/api-docs',
+  swaggerUi.serve,
+  swaggerUi.setup(null, {
+    swaggerUrl: '/swagger.yaml'
+  })
+);
+
+// Routes
+app.use('/api/v1/auth', authRoutes);
+
+app.get('/api/status',protect, (req, res) => {
+  res.json({ status: 'API is up and running' });
+});
+app.use('/', healthRouter);
+app.use('/api', verifyRoute);
+app.use("/", sitemapRoute);
+app.use('/', robotsRoute);
+app.use('/api/export',exportRoutes)
+app.use('/api/payments', paymentRoutes)
+app.use('/api/cart', cartRoutes)
+app.use('/api/orders', orderRoutes)
+app.use('/api/customer-order', customerOrderRoutes)
+app.use('/api/test-email', testEmailRoutes)
+app.use('/invoices', express.static(path.join(__dirname, 'uploads/invoices')));
+app.use("/api/dashboard", dashboardRoutes);
+app.use('/api', logRoutes);
+app.use('/api/wishlist', wishlistRoute);
+app.use('/api/diamondrate', diamondRateRoute);
+
+app.use('/api', require('./routes/route'));
+
+app.get('/metrics', async (req, res) => {
+  res.set('Content-Type', client.register.contentType);
+  res.end(await client.register.metrics());
+});
+
+// Error Middleware
+app.use(errorHandler);
+
+module.exports = app;

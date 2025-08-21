@@ -1,0 +1,221 @@
+const User = require('../models/User');
+const { Role } = require('../models/index.js');
+const generateToken = require('../utils/generateToken');
+const ApiError = require('../utils/ApiError');
+const redisClient = require('../utils/redis');
+const jwt = require('jsonwebtoken');
+const { sendEmail } = require('../utils/emailService'); // Your email utility
+const generatePassword = require('../utils/generatePassword'); // The new password utility
+const asyncHandler = require('express-async-handler'); // For handling async errors
+const { sendPasswordResetEmail } = require('../utils/emailService'); // Import the password reset email function
+const crypto = require('crypto');
+
+// @route   POST /api/auth/register
+exports.register = async (req, res, next) => {
+  const { name, email, password, role: roleInput } = req.body;
+  try {
+    const userExists = await User.findOne({ email });
+    if (userExists) {
+      return next(new ApiError(400, 'User already exists', { email }));
+    }
+
+    // Set default role to 'USER' if no role is provided
+    const roleName = roleInput ? roleInput.toUpperCase() : 'USER';
+    const role = await Role.findOne({ name: roleName });
+    if (!role) {
+      return next(new ApiError(400, 'Role not found', { role: roleName }));
+    }
+
+    const user = await User.create({
+      name,
+      email,
+      password,
+      role: role._id
+    });
+
+    const token = generateToken(user);
+
+    res.status(201).json({ user, token });
+  } catch (err) {
+    console.error('Register Error:', err);
+    next(new ApiError(500, err.message));
+  }
+};
+// @route   POST /api/auth/resetPassword
+exports.resetPassword = async (req, res) => {
+  const resetToken = req.params.token;
+
+  const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+
+  // 1. Find user by hashed token
+  const user = await User.findOne({
+    resetPasswordToken: hashedToken,
+    resetPasswordExpire: { $gt: Date.now() }
+  });
+
+  if (!user) {
+    return res.status(400).json({ message: 'Invalid or expired token' });
+  }
+
+  // 2. Update only password and reset fields
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        password: req.body.password
+      },
+      $unset: {
+        resetPasswordToken: '',
+        resetPasswordExpire: ''
+      }
+    }
+  );
+
+  res.status(200).json({ message: 'Password reset successful' });
+};
+
+// @route   POST /api/auth/login
+exports.login = async (req, res, next) => {
+  const { email, password } = req.body;
+  try {
+    const user = await User.findOne({ email }).select('+password');
+
+    if (!user || !(await user.matchPassword(password))) {
+      return next(new ApiError(401, 'Invalid email or password'));
+    }
+
+    const token = generateToken(user);
+
+    res.status(200).json({ user, token });
+  } catch (err) {
+    console.error('Login Error:', err);
+    next(new ApiError(500, err.message));
+  }
+};
+
+// /@route   POST /api/auth/forgetPassword
+exports.forgetPassword = async (req, res) => {
+  const { email } = req.body;
+  let user;
+
+  try {
+    user = await User.findOne({ email });
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const resetToken = user.getResetPasswordToken();
+    await user.save({ validateBeforeSave: false });
+
+    const resetUrl = `${req.protocol}://${req.get('host')}/api/v1/auth/reset-password/${resetToken}`;
+
+    // Use your specialized function:
+    await sendPasswordResetEmail(user.email, resetUrl, user.name);
+
+    res.status(200).json({ message: 'Reset link sent to email' });
+  } catch (err) {
+    console.error(err);
+
+    // Optional cleanup to avoid keeping stale tokens
+    if (user) {
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpire = undefined;
+      await user.save({ validateBeforeSave: false });
+    }
+
+    res.status(500).json({ message: 'Failed to send reset email' });
+  }
+};
+
+// /@route   POST /api/auth/logout
+exports.logout = async (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.split(' ')[1];
+    if (!token) return next(new ApiError(400, 'No token provided'));
+
+    const decoded = jwt.decode(token);
+    if (!decoded?.exp) return next(new ApiError(400, 'Invalid token'));
+
+    const ttl = decoded.exp - Math.floor(Date.now() / 1000); // seconds left until JWT expires
+
+    // Blacklist the token with expiry
+    await redisClient.set(token, 'blacklisted', { EX: ttl });
+
+    res.status(200).json({ message: 'Logged out and token blacklisted' });
+  } catch (err) {
+    console.error('Logout error:', err);
+    next(new ApiError(500, err.message));
+  }
+};
+
+/**
+ * @desc    Create a new user (by an Admin)
+ * @route   POST /api/v1/users
+ * @access  Private/Admin
+ */
+exports.createUserByAdmin = asyncHandler(async (req, res) => {
+  const { name, email, role } = req.body;
+
+  // ... (Steps 1, 2, 3 are the same)
+  const userExists = await User.findOne({ email });
+  if (userExists) {
+    res.status(400);
+    throw new Error('User with this email already exists');
+  }
+
+  const temporaryPassword = generatePassword();
+
+  const user = await User.create({
+    name,
+    email,
+    role,
+    password: temporaryPassword
+  });
+
+  if (user) {
+    // 4. Send success response to the admin IMMEDIATELY
+    res.status(201).json({
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      message: 'User created successfully. Credentials will be sent to their email shortly.'
+    });
+
+    // 5. Send the welcome email in the background
+    // NOTICE: There is no 'await' here.
+    sendEmail(email, 'Your New Account Credentials', 'newUserCredentials', {
+      name: user.name,
+      email: user.email,
+      password: temporaryPassword
+    }).catch((emailError) => {
+      // If the email fails, we log the error but the user has already received a success response.
+      console.error(`Failed to send welcome email to ${email}:`, emailError);
+      // Here you could add logic to a retry queue or a monitoring service.
+    });
+  } else {
+    res.status(400);
+    throw new Error('Invalid user data');
+  }
+});
+
+// Soft delete user by admin
+exports.softDeleteUserByAdmin = asyncHandler(async (req, res) => {
+  const { id } = req.params; // User ID from the URL parameter
+
+  const user = await User.findById(id);
+  if (!user) {
+    res.status(404);
+    throw new Error('User not found');
+  }
+
+  if (!user.isActive) {
+    res.status(400);
+    throw new Error('User is already deactivated');
+  }
+
+  user.isActive = false; // Mark user as inactive
+  await user.save();
+
+  res.status(200).json({
+    message: 'User has been deactivated (soft deleted) successfully'
+  });
+});

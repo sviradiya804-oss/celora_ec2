@@ -1,0 +1,80 @@
+const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+
+const userSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true },
+    email: { type: String, required: true, unique: true },
+    password: { type: String, required: true, select: false }, // never return password in queries
+    phone: { type: String }, // Add phone field for checkout
+    role: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Role',
+      required: true,
+      default: function() {
+        // Return the ObjectId of the GUEST role here
+        // Example:
+        return mongoose.Types.ObjectId('685ce3fd190d618f235dfb6c'); // default to GUEST role
+        // Replace '60e8f6ce2e799a6cf0f4b43a' with the actual ObjectId of 'GUEST'
+      }
+    },
+    googleId: { type: String }, // for future Google login
+
+    // Stripe integration
+    stripeCustomerId: { type: String }, // Store Stripe customer ID for saved payment methods
+
+    // Billing Address
+    billingAddress: {
+      line1: { type: String },
+      line2: { type: String },
+      city: { type: String },
+      state: { type: String },
+      postal_code: { type: String },
+      country: { type: String, default: 'US' }
+    },
+
+    // Shipping Address
+    shippingAddress: {
+      line1: { type: String },
+      line2: { type: String },
+      city: { type: String },
+      state: { type: String },
+      postal_code: { type: String },
+      country: { type: String, default: 'US' }
+    },
+
+    // Reset password fields (moved inside schema definition)
+    resetPasswordToken: { type: String },
+    resetPasswordExpire: { type: Date },
+    isActive: { type: Boolean, default: true },
+    isVerified: { type: Boolean, default: false }, // for email verification
+  },
+  { timestamps: true }
+);
+
+// Hash password before saving
+userSchema.pre('save', async function (next) {
+  if (!this.isModified('password')) return next();
+  const salt = await bcrypt.genSalt(10);
+  this.password = await bcrypt.hash(this.password, salt);
+  next();
+});
+
+// Match password method
+userSchema.methods.matchPassword = async function (enteredPassword) {
+  return await bcrypt.compare(enteredPassword, this.password);
+};
+
+// Method to generate reset token
+userSchema.methods.getResetPasswordToken = function () {
+  const resetToken = crypto.randomBytes(20).toString('hex');
+
+  // Hash token and store in DB
+  this.resetPasswordToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+  this.resetPasswordExpire = Date.now() + 10 * 60 * 1000; // 10 minutes
+
+  return resetToken;
+};
+
+module.exports = mongoose.models.User ||mongoose.model('User', userSchema);

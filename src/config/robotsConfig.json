@@ -1,0 +1,15 @@
+{
+  "sitemap": "https://www.celorajewelry.com/sitemap.xml",
+  "disallow": [
+    "/admin",
+    "/cart",
+    "/checkout",
+    "/api",
+    "/user",
+    "/private"
+  ],
+  "allow": [
+    "/products",
+    "/categories"
+  ]
+}

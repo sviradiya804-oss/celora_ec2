@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Order Confirmed - Celora Jewelry</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #f8f9fa;
+      color: #2c3e50;
+      line-height: 1.6;
+      margin: 0;
+      padding: 20px;
+    }
+    
+    .email-container {
+      max-width: 650px;
+      margin: 0 auto;
+      background-color: #ffffff;
+      border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+      overflow: hidden;
+    }
+    
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #ffffff;
+      padding: 40px 30px;
+      text-align: center;
+      position: relative;
+    }
+    
+    .header::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="20" cy="20" r="2" fill="rgba(255,255,255,0.1)"/><circle cx="80" cy="40" r="1.5" fill="rgba(255,255,255,0.1)"/><circle cx="40" cy="70" r="1" fill="rgba(255,255,255,0.1)"/></svg>');
+    }
+    
+    .header h1 {
+      font-size: 32px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      position: relative;
+      z-index: 1;
+    }
+    
+    .header p {
+      font-size: 18px;
+      opacity: 0.95;
+      position: relative;
+      z-index: 1;
+    }
+    
+    .content {
+      padding: 40px 30px;
+    }
+    
+    .greeting {
+      font-size: 18px;
+      margin-bottom: 24px;
+      color: #2c3e50;
+    }
+    
+    .order-summary {
+      background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+      border-left: 4px solid #667eea;
+      padding: 24px;
+      margin: 24px 0;
+      border-radius: 8px;
+    }
+    
+    .order-summary h3 {
+      color: #495057;
+      margin-bottom: 16px;
+      font-size: 20px;
+    }
+    
+    .order-detail {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid #dee2e6;
+    }
+    
+    .order-detail:last-child {
+      border-bottom: none;
+      font-weight: 600;
+      color: #667eea;
+    }
+    
+    .order-detail label {
+      font-weight: 500;
+      color: #6c757d;
+    }
+    
+    .order-detail span {
+      font-weight: 600;
+      color: #2c3e50;
+    }
+    
+    .status-badge {
+      display: inline-block;
+      background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+      color: white;
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 14px;
+      font-weight: 600;
+      margin: 16px 0;
+    }
+    
+    .images-section {
+      margin: 32px 0;
+      text-align: center;
+    }
+    
+    .images-section h3 {
+      color: #495057;
+      margin-bottom: 20px;
+      font-size: 20px;
+    }
+    
+    .image-gallery {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      justify-content: center;
+      margin: 20px 0;
+    }
+    
+    .image-item {
+      text-align: center;
+    }
+    
+    .image-item img {
+      max-width: 200px;
+      max-height: 200px;
+      border-radius: 12px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+      object-fit: cover;
+      transition: transform 0.3s ease;
+    }
+    
+    .image-item img:hover {
+      transform: scale(1.05);
+    }
+    
+    .image-caption {
+      font-size: 12px;
+      color: #6c757d;
+      margin-top: 8px;
+    }
+    
+    .cta-section {
+      text-align: center;
+      margin: 32px 0;
+    }
+    
+    .cta-button {
+      display: inline-block;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #ffffff;
+      text-decoration: none;
+      padding: 16px 32px;
+      border-radius: 50px;
+      font-weight: 600;
+      font-size: 16px;
+      transition: all 0.3s ease;
+      box-shadow: 0 4px 16px rgba(102, 126, 234, 0.3);
+    }
+    
+    .cta-button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(102, 126, 234, 0.4);
+    }
+    
+    .footer {
+      background-color: #f8f9fa;
+      padding: 32px 30px;
+      text-align: center;
+      border-top: 1px solid #dee2e6;
+    }
+    
+    .footer p {
+      margin: 8px 0;
+      font-size: 14px;
+      color: #6c757d;
+    }
+    
+    .footer a {
+      color: #667eea;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    
+    .footer a:hover {
+      text-decoration: underline;
+    }
+    
+    .company-info {
+      margin-top: 20px;
+      padding-top: 20px;
+      border-top: 1px solid #dee2e6;
+    }
+    
+    @media (max-width: 600px) {
+      .email-container {
+        margin: 10px;
+        border-radius: 8px;
+      }
+      
+      .header, .content, .footer {
+        padding: 20px;
+      }
+      
+      .header h1 {
+        font-size: 28px;
+      }
+      
+      .image-gallery {
+        flex-direction: column;
+        align-items: center;
+      }
+      
+      .order-detail {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="email-container">
+    <div class="header">
+      <h1>✅ Order Confirmed!</h1>
+      <p>Thank you for your purchase</p>
+    </div>
+    
+    <div class="content">
+      <div class="greeting">
+        Hello <strong>{{customerName}}</strong>,
+      </div>
+      
+      <p>We're excited to confirm that we've received your order and it's being processed! Your beautiful jewelry piece is now in our care.</p>
+      
+      <div class="order-summary">
+        <h3>📋 Order Summary</h3>
+        <div class="order-detail">
+          <label>Order ID:</label>
+          <span>#{{orderId}}</span>
+        </div>
+        <div class="order-detail">
+          <label>Order Date:</label>
+          <span>{{orderDate}}</span>
+        </div>
+        <div class="order-detail">
+          <label>Status:</label>
+          <span>Confirmed</span>
+        </div>
+        {{#if formattedTotal}}
+        <div class="order-detail">
+          <label>Total Amount:</label>
+          <span><strong>{{formattedTotal}}</strong></span>
+        </div>
+        {{/if}}
+      </div>
+
+      {{#if customerDetails}}
+      <div class="order-summary">
+        <h3>👤 Customer Information</h3>
+        <div class="order-detail">
+          <label>Name:</label>
+          <span>{{customerDetails.name}}</span>
+        </div>
+        <div class="order-detail">
+          <label>Email:</label>
+          <span>{{customerDetails.email}}</span>
+        </div>
+        {{#if customerDetails.phone}}
+        <div class="order-detail">
+          <label>Phone:</label>
+          <span>{{customerDetails.phone}}</span>
+        </div>
+        {{/if}}
+        {{#if customerDetails.address}}
+        <div class="order-detail">
+          <label>Shipping Address:</label>
+          <span>{{customerDetails.address}}</span>
+        </div>
+        {{/if}}
+      </div>
+      {{/if}}
+
+      {{#if paymentInfo}}
+      <div class="order-summary">
+        <h3>💳 Payment Information</h3>
+        <div class="order-detail">
+          <label>Payment Method:</label>
+          <span>{{paymentInfo.method}}</span>
+        </div>
+        <div class="order-detail">
+          <label>Amount Paid:</label>
+          <span>{{paymentInfo.amountPaid}}</span>
+        </div>
+        <div class="order-detail">
+          <label>Payment Status:</label>
+          <span>{{paymentInfo.status}}</span>
+        </div>
+      </div>
+      {{/if}}
+
+      {{#if hasProducts}}
+      <div class="order-summary">
+        <h3>🛍️ Products Ordered {{#if hasMultipleProducts}}({{productCount}} items){{/if}}</h3>
+        
+        <!-- Products Table -->
+        <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
+          <thead>
+            <tr style="background-color: #f8f9fa; border-bottom: 2px solid #dee2e6;">
+              <th style="padding: 12px 8px; text-align: center; font-weight: 600; color: #495057; width: 8%;">Sr.</th>
+              <th style="padding: 12px; text-align: left; font-weight: 600; color: #495057; width: 42%;">Product</th>
+              <th style="padding: 12px; text-align: center; font-weight: 600; color: #495057; width: 15%;">Qty</th>
+              <th style="padding: 12px; text-align: right; font-weight: 600; color: #495057; width: 15%;">Price</th>
+              <th style="padding: 12px; text-align: right; font-weight: 600; color: #495057; width: 20%;">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{#each products}}
+            <tr style="border-bottom: 1px solid #dee2e6;">
+              <td style="padding: 15px 8px; text-align: center; font-weight: 600; color: #2c3e50;">{{inc @index}}</td>
+              <td style="padding: 15px;">
+                <div style="display: flex; align-items: center; gap: 15px;">
+                  {{#if (hasItems images)}}
+                  <img src="{{first images}}" alt="{{productTitle}}" style="width: 60px; height: 60px; object-fit: cover; border-radius: 8px; border: 1px solid #dee2e6;">
+                  {{else}}
+                  <div style="width: 60px; height: 60px; background-color: #f8f9fa; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #6c757d; font-size: 24px;">💎</div>
+                  {{/if}}
+                  <div>
+                    <div style="font-weight: 600; color: #2c3e50; margin-bottom: 4px;">{{productTitle}}</div>
+                    {{#if productDescription}}
+                    <div style="font-size: 13px; color: #6c757d; margin-bottom: 4px;">{{productDescription}}</div>
+                    {{/if}}
+                    <div style="font-size: 12px; color: #6c757d;">
+                      {{#if productCategory}}Category: {{productCategory}}{{/if}}
+                      {{#if productMaterial}}{{#if productCategory}} | {{/if}}Material: {{productMaterial}}{{/if}}
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td style="padding: 15px; text-align: center; font-weight: 500;">{{productQuantity}}</td>
+              <td style="padding: 15px; text-align: right; font-weight: 600; color: #2c3e50;">{{formattedPrice}}</td>
+              <td style="padding: 15px; text-align: right; font-weight: 600; color: #2c3e50;">{{formattedItemTotal}}</td>
+            </tr>
+            {{/each}}
+          </tbody>
+        </table>
+        
+        <!-- Order Totals -->
+        <div style="border-top: 2px solid #dee2e6; padding-top: 20px;">
+          <table style="width: 100%; max-width: 300px; margin-left: auto;">
+            <tr>
+              <td style="padding: 8px 0; font-weight: 500;">Subtotal:</td>
+              <td style="padding: 8px 0; text-align: right; font-weight: 500;">{{subtotal}}</td>
+            </tr>
+            {{#if discount}}
+            <tr>
+              <td style="padding: 8px 0; font-weight: 500; color: #28a745;">Discount:</td>
+              <td style="padding: 8px 0; text-align: right; font-weight: 500; color: #28a745;">-{{discount}}</td>
+            </tr>
+            {{/if}}
+            {{#if couponCode}}
+            <tr>
+              <td style="padding: 8px 0; font-size: 13px; color: #6c757d;">Coupon Applied:</td>
+              <td style="padding: 8px 0; text-align: right; font-size: 13px; color: #6c757d;">{{couponCode}}</td>
+            </tr>
+            {{/if}}
+            <tr style="border-top: 1px solid #dee2e6;">
+              <td style="padding: 12px 0; font-weight: 700; font-size: 16px;">Total:</td>
+              <td style="padding: 12px 0; text-align: right; font-weight: 700; font-size: 16px; color: #2c3e50;">{{formattedTotal}}</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+      {{/if}}
+      
+      <div class="status-badge">
+        🎉 Payment Confirmed & Order Processing
+      </div>
+      
+      {{#if images}}
+      <div class="images-section">
+        <h3>📸 Order Confirmation Photos</h3>
+        <p>Here are the details of your confirmed order:</p>
+        
+        <div class="image-gallery">
+          {{#each images}}
+          <div class="image-item">
+            <img src="cid:{{cid}}" alt="Order Confirmation {{inc @index}}" />
+            <div class="image-caption">Confirmation Photo {{inc @index}}</div>
+          </div>
+          {{/each}}
+        </div>
+        
+        <p style="font-size: 13px; color: #6c757d; font-style: italic;">
+          📎 These images are also attached to this email for your records.
+        </p>
+      </div>
+      {{/if}}
+      
+      <div style="background-color: #f8f9fa; padding: 20px; border-radius: 8px; margin: 24px 0;">
+        <h4 style="color: #495057; margin-bottom: 12px;">🚀 What's Next?</h4>
+        <ul style="color: #6c757d; padding-left: 20px;">
+          <li>Your order will move to manufacturing within 1-2 business days</li>
+          <li>You'll receive updates at each stage of the process</li>
+          <li>Expected completion time: 5-7 business days</li>
+          <li>We'll notify you when your order ships</li>
+        </ul>
+      </div>
+      
+      <div class="cta-section">
+        <a href="{{trackOrderUrl}}" class="cta-button">Track Your Order</a>
+      </div>
+    </div>
+    
+    <div class="footer">
+      <p><strong>Thank you for choosing Celora Jewelry!</strong></p>
+      <p>We're committed to creating beautiful, high-quality jewelry just for you.</p>
+      
+      <div class="company-info">
+        <p>Questions? Contact us at <a href="mailto:support@celorajewelry.com">support@celorajewelry.com</a></p>
+        <p>Visit us: <a href="https://celorajewelry.com">celorajewelry.com</a></p>
+        <p>© 2025 Celora Jewelry. All rights reserved.</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
