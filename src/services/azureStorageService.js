@@ -7,7 +7,7 @@ const ApiError = require('../utils/ApiError');
 const AZURE_STORAGE_CONNECTION_STRING = process.env.AZURE_STORAGE_CONNECTION_STRING;
 
 if (!AZURE_STORAGE_CONNECTION_STRING) {
-  throw new Error("Azure Storage connection string not found in environment variables.");
+  throw new Error('Azure Storage connection string not found in environment variables.');
 }
 
 // Create a BlobServiceClient
@@ -20,9 +20,7 @@ const blobServiceClient = BlobServiceClient.fromConnectionString(AZURE_STORAGE_C
  * @returns {string}
  */
 const sanitizeFileName = (filename) => {
-  return filename
-    .toLowerCase()
-    .replace(/[^a-z0-9.\-_]/g, '_'); // Replace invalid characters with underscores
+  return filename.toLowerCase().replace(/[^a-z0-9.\-_]/g, '_'); // Replace invalid characters with underscores
 };
 
 /**
@@ -51,13 +49,33 @@ const uploadToAzureBlob = async (buffer, originalName, containerName = 'images')
     // Get a block blob client
     const blockBlobClient = containerClient.getBlockBlobClient(blobName);
 
-    // Upload data to the blob
-    await blockBlobClient.uploadData(buffer);
+    // Determine content type
+    let contentType = 'application/octet-stream';
+    if (ext.match(/\.(jpg|jpeg)$/i)) contentType = 'image/jpeg';
+    else if (ext.match(/\.png$/i)) contentType = 'image/png';
+    else if (ext.match(/\.gif$/i)) contentType = 'image/gif';
+    else if (ext.match(/\.webp$/i)) contentType = 'image/webp';
+    else if (ext.match(/\.bmp$/i)) contentType = 'image/bmp';
+    else if (ext.match(/\.svg$/i)) contentType = 'image/svg+xml';
+    else if (ext.match(/\.mp4$/i)) contentType = 'video/mp4';
+    else if (ext.match(/\.mov$/i)) contentType = 'video/quicktime';
+    else if (ext.match(/\.avi$/i)) contentType = 'video/x-msvideo';
+    else if (ext.match(/\.mkv$/i)) contentType = 'video/x-matroska';
+    else if (ext.match(/\.webm$/i)) contentType = 'video/webm';
+    else if (ext.match(/\.pdf$/i)) contentType = 'application/pdf';
+
+    // Upload data to the blob with content-type
+    await blockBlobClient.uploadData(buffer, {
+      blobHTTPHeaders: {
+        blobContentType: contentType,
+        blobContentDisposition: 'inline'
+      }
+    });
 
     // Return the URL of the uploaded blob
     return blockBlobClient.url;
   } catch (err) {
-    console.error("Error uploading to Azure Blob Storage:", err.message);
+    console.error('Error uploading to Azure Blob Storage:', err.message);
     throw new ApiError(500, 'Failed to upload image to cloud storage.');
   }
 };
@@ -70,15 +88,20 @@ const uploadToAzureBlob = async (buffer, originalName, containerName = 'images')
 const deleteFromAzureBlob = async (blobUrl) => {
   try {
     if (!blobUrl) {
-      console.warn("Attempted to delete blob with empty URL. Skipping deletion.");
+      console.warn('Attempted to delete blob with empty URL. Skipping deletion.');
       return;
     }
 
     const url = new URL(blobUrl);
-    const pathSegments = url.pathname.substring(1).split('/').filter(segment => segment);
+    const pathSegments = url.pathname
+      .substring(1)
+      .split('/')
+      .filter((segment) => segment);
 
     if (pathSegments.length < 2) {
-      console.warn(`Invalid blob URL format for deletion: ${blobUrl}. Expected at least containerName/blobName.`);
+      console.warn(
+        `Invalid blob URL format for deletion: ${blobUrl}. Expected at least containerName/blobName.`
+      );
       return;
     }
 
@@ -93,9 +116,10 @@ const deleteFromAzureBlob = async (blobUrl) => {
     if (response.succeeded) {
       console.log(`✅ Successfully deleted blob: ${blobUrl}`);
     } else {
-      console.warn(`⚠️ Blob not found or could not be deleted: ${blobUrl}. Status: ${response.errorCode || 'Unknown'}`);
+      console.warn(
+        `⚠️ Blob not found or could not be deleted: ${blobUrl}. Status: ${response.errorCode || 'Unknown'}`
+      );
     }
-
   } catch (error) {
     console.error(`❌ Error deleting blob ${blobUrl}:`, error.message);
     // Optional: rethrow or handle silently depending on your needs
