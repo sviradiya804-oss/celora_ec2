@@ -51,4 +51,4 @@ nginx.conf
 
 logs/
 # Ignore secrets
-src/config/service-account-key.json
+# src/config/service-account-key.json
