@@ -1076,170 +1076,170 @@ exports.find = async (req, res, next) => {
           next(new ApiError(500, err.message));
         }
 
+      }
     }
+
+
+
+  } catch (err) {
+    next(new ApiError(500, err.message));
   }
-
-
-
-} catch (err) {
-  next(new ApiError(500, err.message));
-}
 };
-    // Delete Handler
-    exports.remove = async (req, res, next) => {
-      const indexName = req.params.indexName;
-      const id = req.params.id;
+// Delete Handler
+exports.remove = async (req, res, next) => {
+  const indexName = req.params.indexName;
+  const id = req.params.id;
 
-      try {
-        if (!id) {
-          return next(new ApiError(400, 'Document ID is required for deletion.'));
+  try {
+    if (!id) {
+      return next(new ApiError(400, 'Document ID is required for deletion.'));
+    }
+
+    if (indexName === 'blog') {
+      const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
+      const document = await Model.findOne({
+        $or: [{ blogId: id }, { referenceId: id }]
+      });
+      if (!document) {
+        return next(new ApiError(404, 'Blog not found.', { id }));
+      }
+
+      const deletePromises = [];
+
+      // Delete bannerImage and thumbnailImage from Azure
+      if (document.bannerImage) {
+        deletePromises.push(deleteFromAzureBlob(document.bannerImage));
+      }
+      if (document.thumbnailImage) {
+        deletePromises.push(deleteFromAzureBlob(document.thumbnailImage));
+      }
+
+      // Delete images embedded in Markdown content
+      if (document.content) {
+        const regex = /!\[.*?\]\((.*?)\)/g;
+        let match;
+        while ((match = regex.exec(document.content)) !== null) {
+          const url = match[1];
+          // Only delete if it's an Azure blob URL (optional safety check)
+          if (url.includes('celora4images.blob.core.windows.net/blog/')) {
+            deletePromises.push(deleteFromAzureBlob(url));
+          }
         }
+      }
 
-        if (indexName === 'blog') {
-          const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
-          const document = await Model.findOne({
-            $or: [{ blogId: id }, { referenceId: id }]
+      await Promise.all(deletePromises);
+
+      await Model.deleteOne({
+        $or: [{ blogId: id }, { referenceId: id }]
+      });
+
+      if (req.user) {
+        try {
+          console.log(`Logging delete blog by user ${req.user._id}`);
+          await logAction({
+            userId: req.user._id,
+            userEmail: req.user.email,
+            userRole: req.user.role,
+            action: 'delete',
+            collection: 'blog',
+            payload: { oldData: document },
           });
-          if (!document) {
-            return next(new ApiError(404, 'Blog not found.', { id }));
-          }
+          console.log('Logged blog deletion successfully');
+        } catch (err) {
+          console.error('Logging blog deletion failed:', err);
+        }
+      }
 
-          const deletePromises = [];
+      return res.status(200).json({
+        message: 'Blog and all associated images deleted successfully.',
+        id
+      });
+    }
 
-          // Delete bannerImage and thumbnailImage from Azure
-          if (document.bannerImage) {
-            deletePromises.push(deleteFromAzureBlob(document.bannerImage));
-          }
-          if (document.thumbnailImage) {
-            deletePromises.push(deleteFromAzureBlob(document.thumbnailImage));
-          }
+    const Model =
+      mongoose.models[`${indexName}Model`] ||
+      mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
 
-          // Delete images embedded in Markdown content
-          if (document.content) {
-            const regex = /!\[.*?\]\((.*?)\)/g;
-            let match;
-            while ((match = regex.exec(document.content)) !== null) {
-              const url = match[1];
-              // Only delete if it's an Azure blob URL (optional safety check)
-              if (url.includes('celora4images.blob.core.windows.net/blog/')) {
+    const session = await mongoose.startSession();
+    session.startTransaction();
+
+    try {
+      const document = await Model.findOne({
+        $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
+      }).session(session);
+
+      if (!document) {
+        await session.abortTransaction();
+        session.endSession();
+        return next(new ApiError(404, 'Document not found.', { id }));
+      }
+
+      const deletePromises = [];
+      const currentSchemaImageFields = Schema._imageFields ? Schema._imageFields[indexName] : null;
+
+      if (currentSchemaImageFields) {
+        for (const [field, type] of Object.entries(currentSchemaImageFields)) {
+          const value = document[field];
+          if (type === 'single' && typeof value === 'string') {
+            deletePromises.push(deleteFromAzureBlob(value));
+          } else if (type === 'multiple' && Array.isArray(value)) {
+            for (const url of value) {
+              if (typeof url === 'string') {
                 deletePromises.push(deleteFromAzureBlob(url));
               }
             }
           }
-
-          await Promise.all(deletePromises);
-
-          await Model.deleteOne({
-            $or: [{ blogId: id }, { referenceId: id }]
-          });
-
-          if (req.user) {
-            try {
-              console.log(`Logging delete blog by user ${req.user._id}`);
-              await logAction({
-                userId: req.user._id,
-                userEmail: req.user.email,
-                userRole: req.user.role,
-                action: 'delete',
-                collection: 'blog',
-                payload: { oldData: document },
-              });
-              console.log('Logged blog deletion successfully');
-            } catch (err) {
-              console.error('Logging blog deletion failed:', err);
-            }
-          }
-
-          return res.status(200).json({
-            message: 'Blog and all associated images deleted successfully.',
-            id
-          });
         }
-
-        const Model =
-          mongoose.models[`${indexName}Model`] ||
-          mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
-
-        const session = await mongoose.startSession();
-        session.startTransaction();
-
-        try {
-          const document = await Model.findOne({
-            $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-          }).session(session);
-
-          if (!document) {
-            await session.abortTransaction();
-            session.endSession();
-            return next(new ApiError(404, 'Document not found.', { id }));
-          }
-
-          const deletePromises = [];
-          const currentSchemaImageFields = Schema._imageFields ? Schema._imageFields[indexName] : null;
-
-          if (currentSchemaImageFields) {
-            for (const [field, type] of Object.entries(currentSchemaImageFields)) {
-              const value = document[field];
-              if (type === 'single' && typeof value === 'string') {
-                deletePromises.push(deleteFromAzureBlob(value));
-              } else if (type === 'multiple' && Array.isArray(value)) {
-                for (const url of value) {
-                  if (typeof url === 'string') {
-                    deletePromises.push(deleteFromAzureBlob(url));
-                  }
-                }
-              }
-            }
-          }
-
-          await Promise.all(deletePromises);
-
-          // Get the sequence of the document to be deleted
-          const deletedSequence = document.sequence;
-
-          // Delete the document
-          await Model.deleteOne({
-            $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-          }).session(session);
-
-          if (req.user) {
-            try {
-              console.log(`Logging delete ${indexName} by user ${req.user._id}`);
-              await logAction({
-                userId: req.user._id,
-                userEmail: req.user.email,
-                userRole: req.user.role,
-                action: 'delete',
-                collection: indexName,
-                payload: document,
-              });
-              console.log('Logged deletion successfully');
-            } catch (err) {
-              console.error('Logging deletion failed:', err);
-            }
-          }
-
-          if (Model.schema.paths['sequence'] && deletedSequence !== undefined) {
-            await Model.updateMany(
-              { sequence: { $gt: deletedSequence } },
-              { $inc: { sequence: -1 } },
-              { session }
-            );
-          }
-
-          await session.commitTransaction();
-          session.endSession();
-
-          res.status(200).json({
-            message: 'Document and associated media deleted successfully.',
-            id
-          });
-        } catch (err) {
-          await session.abortTransaction();
-          session.endSession();
-          return next(new ApiError(err.statusCode || 500, err.message));
-        }
-      } catch (err) {
-        next(new ApiError(err.statusCode || 500, err.message));
       }
-    };
+
+      await Promise.all(deletePromises);
+
+      // Get the sequence of the document to be deleted
+      const deletedSequence = document.sequence;
+
+      // Delete the document
+      await Model.deleteOne({
+        $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
+      }).session(session);
+
+      if (req.user) {
+        try {
+          console.log(`Logging delete ${indexName} by user ${req.user._id}`);
+          await logAction({
+            userId: req.user._id,
+            userEmail: req.user.email,
+            userRole: req.user.role,
+            action: 'delete',
+            collection: indexName,
+            payload: document,
+          });
+          console.log('Logged deletion successfully');
+        } catch (err) {
+          console.error('Logging deletion failed:', err);
+        }
+      }
+
+      if (Model.schema.paths['sequence'] && deletedSequence !== undefined) {
+        await Model.updateMany(
+          { sequence: { $gt: deletedSequence } },
+          { $inc: { sequence: -1 } },
+          { session }
+        );
+      }
+
+      await session.commitTransaction();
+      session.endSession();
+
+      res.status(200).json({
+        message: 'Document and associated media deleted successfully.',
+        id
+      });
+    } catch (err) {
+      await session.abortTransaction();
+      session.endSession();
+      return next(new ApiError(err.statusCode || 500, err.message));
+    }
+  } catch (err) {
+    next(new ApiError(err.statusCode || 500, err.message));
+  }
+};
