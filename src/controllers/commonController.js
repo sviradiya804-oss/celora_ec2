@@ -752,18 +752,21 @@ exports.findOne = async (req, res, next) => {
 };
 
 // Find All or Filtered Documents Handler - MODIFIED FOR PAGINATION
+// Find All or Filtered Documents Handler - MODIFIED FOR PAGINATION
 exports.find = async (req, res, next) => {
   let indexName = req.params.indexName;
   const query = Object.keys(req.body).length > 0 ? req.body : req.query;
+
   try {
-    if (indexName === 'helddiamond') {
-      indexName = 'diamond';
-    }
-    if (indexName === 'product') {
-      indexName = 'jewelry';
-    }
-    const Model = mongoose.models[`${indexName}Model`] || mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
+    if (indexName === 'helddiamond') indexName = 'diamond';
+    if (indexName === 'product') indexName = 'jewelry';
+
+    const Model =
+      mongoose.models[`${indexName}Model`] ||
+      mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
+
     const allowedFields = Object.keys(Model.schema.paths);
+
     const {
       page = 1,
       limit = 10,
@@ -773,17 +776,19 @@ exports.find = async (req, res, next) => {
       toDate,
       searchField,
       search,
-      globalSearch, // global text/price/cad search
-      priceSort, // new: "lowToHigh" / "highToLow"
-      minPrice, // new: filter
+      globalSearch,
+      priceSort,
+      minPrice,
       maxPrice,
       ...restFilters
     } = query;
+
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     // Sorting logic
     let effectiveSortField = '_id';
     let sortDirection = sortOrder === 'asc' ? 1 : -1;
+
     if (priceSort === 'lowToHigh') {
       effectiveSortField = 'price';
       sortDirection = 1;
@@ -795,291 +800,129 @@ exports.find = async (req, res, next) => {
     } else if (allowedFields.includes('createdOn')) {
       effectiveSortField = 'createdOn';
     }
+
     const sortOptions = { [effectiveSortField]: sortDirection };
 
-    // Initial filter query
+    // -------------------------
+    // Build Filter Query
+    // -------------------------
     const filterQuery = {};
 
-
-    // -------------------------
-    // ENHANCED DYNAMIC FILTERS WITH RANGE SUPPORT
-    // -------------------------
     for (const [field, value] of Object.entries(restFilters)) {
-      if (!allowedFields.includes(field)) {
-        console.warn(`Field "${field}" not found in schema, skipping...`);
-        continue;
-      }
-
-      // Skip empty values
-      if (value === undefined || value === null || value === '') {
-        continue;
-      }
+      if (!allowedFields.includes(field)) continue;
+      if (value === undefined || value === null || value === '') continue;
 
       const fieldType = Model.schema.paths[field]?.instance;
 
-      // Handle range objects { from, to }
-      if (typeof value === "object" && value !== null && !Array.isArray(value) &&
-        ("from" in value || "to" in value)) {
-
+      // Range { from, to }
+      if (typeof value === 'object' && !Array.isArray(value) && (value.from || value.to)) {
         filterQuery[field] = {};
-
-        // Handle 'from' value (greater than or equal)
-        if (value.from !== undefined && value.from !== null && value.from !== '') {
-          if (fieldType === 'Date') {
-            const fromDate = new Date(value.from);
-            if (!isNaN(fromDate)) {
-              filterQuery[field]["$gte"] = fromDate;
-            }
-          } else if (fieldType === 'Number') {
-            const fromNum = Number(value.from);
-            if (!isNaN(fromNum)) {
-              filterQuery[field]["$gte"] = fromNum;
-            }
-          } else {
-            // String or other types
-            filterQuery[field]["$gte"] = value.from;
-          }
+        if (value.from) {
+          filterQuery[field].$gte = fieldType === 'Date' ? new Date(value.from) : Number(value.from) || value.from;
         }
-
-        // Handle 'to' value (less than or equal)
-        if (value.to !== undefined && value.to !== null && value.to !== '') {
-          if (fieldType === 'Date') {
-            const toDate = new Date(value.to);
-            if (!isNaN(toDate)) {
-              filterQuery[field]["$lte"] = toDate;
-            }
-          } else if (fieldType === 'Number') {
-            const toNum = Number(value.to);
-            if (!isNaN(toNum)) {
-              filterQuery[field]["$lte"] = toNum;
-            }
-          } else {
-            // String or other types
-            filterQuery[field]["$lte"] = value.to;
-          }
+        if (value.to) {
+          filterQuery[field].$lte = fieldType === 'Date' ? new Date(value.to) : Number(value.to) || value.to;
         }
-
-        // If no valid range conditions were added, remove the field
-        if (Object.keys(filterQuery[field]).length === 0) {
-          delete filterQuery[field];
-        }
+        if (Object.keys(filterQuery[field]).length === 0) delete filterQuery[field];
       }
-      // Handle array values (IN operator)
-      else if (Array.isArray(value) && value.length > 0) {
+      // Array values (IN)
+      else if (Array.isArray(value)) {
         filterQuery[field] = { $in: value };
       }
-      // Handle exact match
+      // Wildcard for string
+      else if (fieldType === 'String' && typeof value === 'string' && value.includes('*')) {
+        filterQuery[field] = { $regex: value.replace(/\*/g, '.*'), $options: 'i' };
+      }
+      // Exact match
       else {
-        // For string fields, check if it should be regex or exact match
-        if (fieldType === 'String' && typeof value === 'string' && value.includes('*')) {
-          // Wildcard search: convert * to regex
-          const regexPattern = value.replace(/\*/g, '.*');
-          filterQuery[field] = { $regex: regexPattern, $options: 'i' };
-        } else {
-          filterQuery[field] = value;
-        }
+        filterQuery[field] = value;
       }
     }
 
-    // -------------------------
-    // Date Range Filtering (legacy support)
-    // -------------------------
-    // Include documents where isDeleted is false or not present
-    // Include documents where isDeleted is false or not present
+    // Soft delete filter
     if (allowedFields.includes('isDeleted')) {
-      filterQuery.$or = [
-        { isDeleted: false },
-        { isDeleted: { $exists: false } }
-      ];
-      filterQuery.$or = [
-        { isDeleted: false },
-        { isDeleted: { $exists: false } }
-      ];
-    }
-
-    // Apply exact match filters
-    for (const [key, value] of Object.entries(restFilters)) {
-      if (allowedFields.includes(key)) {
-        filterQuery[key] = typeof value === 'object' && value !== null && !Array.isArray(value) ? value : value;
-      }
+      filterQuery.$or = [{ isDeleted: false }, { isDeleted: { $exists: false } }];
     }
 
     // Date range filter
     const dateField = allowedFields.includes('createdOn') ? 'createdOn' : '_id';
     if (fromDate || toDate) {
-      // Only add if not already filtered by dynamic filters
-      if (!filterQuery[dateField]) {
-        const dateFilter = {};
-        if (fromDate) {
-          const fromDateObj = new Date(fromDate);
-          if (!isNaN(fromDateObj)) {
-            dateFilter.$gte = fromDateObj;
-          }
-        }
-        if (toDate) {
-          const toDateObj = new Date(toDate);
-          if (!isNaN(toDateObj)) {
-            dateFilter.$lte = toDateObj;
-          }
-        }
-        if (Object.keys(dateFilter).length > 0) {
-          filterQuery[dateField] = dateFilter;
-        }
-      }
+      filterQuery[dateField] = {};
+      if (fromDate) filterQuery[dateField].$gte = new Date(fromDate);
+      if (toDate) filterQuery[dateField].$lte = new Date(toDate);
     }
 
-    // -------------------------
     // Field-specific search
-    // -------------------------
     if (searchField && search) {
       if (!allowedFields.includes(searchField)) {
-        return next(
-          new ApiError(
-            400,
-            `Invalid searchField "${searchField}". Allowed fields: ${allowedFields.join(', ')}`
-          )
-        );
+        return next(new ApiError(400, `Invalid searchField "${searchField}". Allowed: ${allowedFields.join(', ')}`));
       }
-
-      // Override any existing filter for this field when doing specific search
       filterQuery[searchField] = { $regex: search, $options: 'i' };
     }
 
-    // -------------------------
-    // Global search (string + numeric fields)
-    // -------------------------
-    if (globalSearch && typeof globalSearch === 'string' && globalSearch.trim()) {
+    // Global search
+    if (globalSearch) {
       const searchTerm = globalSearch.trim();
-      // Global search
-      if (globalSearch && typeof globalSearch === 'string') {
-        const orConditions = [];
+      const orConditions = [];
 
-        allowedFields.forEach((field) => {
-          const fieldType = Model.schema.paths[field]?.instance;
+      allowedFields.forEach((field) => {
+        const fieldType = Model.schema.paths[field]?.instance;
 
-          // Text search for string fields
-          if (fieldType === 'String') {
-            orConditions.push({
-              [field]: { $regex: searchTerm, $options: 'i' }
-            });
-          }
-
-          // Numeric search with tolerance for number fields
-          if (fieldType === 'Number' && !isNaN(Number(searchTerm))) {
-            const numVal = Number(searchTerm);
-
-            // For price and carat fields, use smaller tolerance
-            if (field === 'price' || field === 'carats') {
-              const tolerance = field === 'price' ? 50 : 0.1;
-              orConditions.push({
-                [field]: {
-                  $gte: numVal - tolerance,
-                  $lte: numVal + tolerance
-                }
-              });
-            } else {
-              // For other numeric fields, exact match
-              orConditions.push({ [field]: numVal });
-            }
-          }
-
-          // Exact match for ObjectId fields (like _id)
-          if (fieldType === 'ObjectId' && mongoose.Types.ObjectId.isValid(searchTerm)) {
-            orConditions.push({ [field]: new mongoose.Types.ObjectId(searchTerm) });
-          }
-          if (field === 'price' && !isNaN(Number(globalSearch))) {
-            const numVal = Number(globalSearch);
-            orConditions.push({ [field]: { $gte: numVal - 100, $lte: numVal + 100 } });
-          }
-        });
-        if (orConditions.length > 0) {
-          // If there are existing filters, combine with AND logic
-          if (Object.keys(filterQuery).length > 0) {
-            filterQuery.$and = [
-              { ...filterQuery },
-              { $or: orConditions }
-            ];
-            // Clear the root level filters since they're now in $and
-            Object.keys(filterQuery).forEach(key => {
-              if (key !== '$and') delete filterQuery[key];
-            });
-          } else {
-            filterQuery.$or = orConditions;
-          }
-          filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
-          filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
+        if (fieldType === 'String') {
+          orConditions.push({ [field]: { $regex: searchTerm, $options: 'i' } });
         }
-      }
-
-      // -------------------------
-      // Legacy price filtering (backward compatibility)
-      // -------------------------
-      if ((minPrice || maxPrice) && !filterQuery.price) {
-        // Price filter
-        if (minPrice || maxPrice) {
-          filterQuery.price = {};
-          if (minPrice && !isNaN(Number(minPrice))) {
-            filterQuery.price.$gte = Number(minPrice);
-          }
-          if (maxPrice && !isNaN(Number(maxPrice))) {
-            filterQuery.price.$lte = Number(maxPrice);
-          }
-
-          // Remove empty price filter
-          if (Object.keys(filterQuery.price).length === 0) {
-            delete filterQuery.price;
-          }
+        if (fieldType === 'Number' && !isNaN(Number(searchTerm))) {
+          const numVal = Number(searchTerm);
+          orConditions.push({ [field]: numVal });
         }
-
-        console.log("Final filterQuery:", JSON.stringify(filterQuery, null, 2));
-
-        // -------------------------
-        // Execute Query with Error Handling
-        // -------------------------
-        try {
-          // Get total count for pagination
-          const totalCount = await Model.countDocuments(filterQuery);
-
-          // Get paginated results
-          const documents = await Model.find(filterQuery)
-            .sort(sortOptions)
-            .skip(skip)
-            .limit(parseInt(limit))
-            .lean(); // Use lean() for better performance when you don't need mongoose documents
-
-          // Calculate pagination info
-          const totalPages = Math.ceil(totalCount / parseInt(limit));
-          const hasNextPage = parseInt(page) < totalPages;
-          const hasPrevPage = parseInt(page) > 1;
-
-          res.status(200).json({
-            success: true,
-            data: documents,
-
-            page: parseInt(page),
-            limit: parseInt(limit),
-            totalPages,
-            totalResults: totalCount,
-            hasNextPage,
-            hasPrevPage,
-            nextPage: hasNextPage ? parseInt(page) + 1 : null,
-            prevPage: hasPrevPage ? parseInt(page) - 1 : null,
-
-
-            filters: {
-              applied: Object.keys(filterQuery).length > 0 ? filterQuery : null,
-              sortBy: effectiveSortField,
-              sortOrder: sortDirection === 1 ? 'asc' : 'desc'
-            }
-          });
-        } catch (err) {
-          next(new ApiError(500, err.message));
+        if (fieldType === 'ObjectId' && mongoose.Types.ObjectId.isValid(searchTerm)) {
+          orConditions.push({ [field]: new mongoose.Types.ObjectId(searchTerm) });
         }
+      });
 
+      if (orConditions.length > 0) {
+        filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
       }
     }
 
+    // Legacy price filtering
+    if ((minPrice || maxPrice) && !filterQuery.price) {
+      filterQuery.price = {};
+      if (minPrice) filterQuery.price.$gte = Number(minPrice);
+      if (maxPrice) filterQuery.price.$lte = Number(maxPrice);
+    }
 
+    // -------------------------
+    // Execute Query
+    // -------------------------
+    const totalCount = await Model.countDocuments(filterQuery);
+    const documents = await Model.find(filterQuery)
+      .sort(sortOptions)
+      .skip(skip)
+      .limit(parseInt(limit))
+      .lean();
+
+    const totalPages = Math.ceil(totalCount / parseInt(limit));
+    const hasNextPage = parseInt(page) < totalPages;
+    const hasPrevPage = parseInt(page) > 1;
+
+    res.status(200).json({
+      success: true,
+      data: documents,
+      page: parseInt(page),
+      limit: parseInt(limit),
+      totalPages,
+      totalResults: totalCount,
+      hasNextPage,
+      hasPrevPage,
+      nextPage: hasNextPage ? parseInt(page) + 1 : null,
+      prevPage: hasPrevPage ? parseInt(page) - 1 : null,
+      filters: {
+        applied: Object.keys(filterQuery).length > 0 ? filterQuery : null,
+        sortBy: effectiveSortField,
+        sortOrder: sortDirection === 1 ? 'asc' : 'desc'
+      }
+    });
 
   } catch (err) {
     next(new ApiError(500, err.message));
