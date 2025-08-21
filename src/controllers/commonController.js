@@ -10,7 +10,7 @@ const {
   sendManufacturingEmail,
   sendQualityAssuranceEmail,
   sendOutForDeliveryEmail,
-  sendDeliveredEmail,sendRetailerVerificationEmail,
+  sendDeliveredEmail, sendRetailerVerificationEmail,
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
 
@@ -29,7 +29,7 @@ exports.insert = async (req, res, next) => {
   try {
 
     if (indexName === 'blog') {
-  console.log("Inserting blog");
+      console.log("Inserting blog");
 
       if (!req.files || !Array.isArray(req.files)) {
         console.log("No files or req.files is not an array.");
@@ -250,7 +250,7 @@ exports.update = async (req, res, next) => {
       if (!existingDocument) {
         return next(new ApiError(404, 'Blog not found for updating.', { id }));
       }
-    
+
       // 2. Handle bannerImage
       const bannerImageFile = req.files.find(file => file.fieldname === 'bannerImage');
       if (bannerImageFile) {
@@ -259,7 +259,7 @@ exports.update = async (req, res, next) => {
         }
         data.bannerImage = await uploadToAzureBlob(bannerImageFile.buffer, bannerImageFile.originalname, 'blog');
       }
-    
+
       // 3. Handle thumbnailImage
       const thumbnailImageFile = req.files.find(file => file.fieldname === 'thumbnailImage');
       if (thumbnailImageFile) {
@@ -298,56 +298,56 @@ exports.update = async (req, res, next) => {
 
       return res.status(200).json(updatedData);
     }
-          // Inside your existing update controller logic
-      if (indexName === 'retailer') {
-        const { status, couponId } = req.body;
+    // Inside your existing update controller logic
+    if (indexName === 'retailer') {
+      const { status, couponId } = req.body;
 
-        const Model =
+      const Model =
         mongoose.models['retailerModel'] ||
         mongoose.model('retailerModel', Schema['retailer'], 'retailers');
-        
-        const retailer = await Model.findOne({
-              $or: [{ retailerId: req.params.id }, { referenceId: req.params.id }]
-            });
-        try {
-          if (!retailer) return res.status(404).json({ message: 'Retailer not found' });
 
-          // Update status if provided
-          if (status) {
-            retailer.status = status;
-            retailer.updatedOn = new Date();
-            retailer.updatedBy = req.user?._id;
+      const retailer = await Model.findOne({
+        $or: [{ retailerId: req.params.id }, { referenceId: req.params.id }]
+      });
+      try {
+        if (!retailer) return res.status(404).json({ message: 'Retailer not found' });
 
-            if (status === 'Allowed') {
-              await sendRetailerVerificationEmail(retailer.Comapnyemail, retailer.Firstname);
-            }
+        // Update status if provided
+        if (status) {
+          retailer.status = status;
+          retailer.updatedOn = new Date();
+          retailer.updatedBy = req.user?._id;
+
+          if (status === 'Allowed') {
+            await sendRetailerVerificationEmail(retailer.Comapnyemail, retailer.Firstname);
           }
-
-          // Assign coupon if provided
-          if (couponId) {
-            const coupon = await Coupon.findById(couponId);
-            if (!coupon) return res.status(404).json({ message: 'Coupon not found' });
-
-            retailer.selectedCoupon = coupon._id;
-
-            await sendRetailerCouponEmail(
-              retailer.Comapnyemail,
-              retailer.Firstname,
-              coupon
-            );
-          }
-
-          await retailer.save();
-
-          return res.json({ message: 'Retailer updated successfully.' });
-
-        } catch (err) {
-          console.error('Error updating retailer:', err);
-          return res.status(500).json({ error: 'Internal server error' });
         }
-      }
 
-      
+        // Assign coupon if provided
+        if (couponId) {
+          const coupon = await Coupon.findById(couponId);
+          if (!coupon) return res.status(404).json({ message: 'Coupon not found' });
+
+          retailer.selectedCoupon = coupon._id;
+
+          await sendRetailerCouponEmail(
+            retailer.Comapnyemail,
+            retailer.Firstname,
+            coupon
+          );
+        }
+
+        await retailer.save();
+
+        return res.json({ message: 'Retailer updated successfully.' });
+
+      } catch (err) {
+        console.error('Error updating retailer:', err);
+        return res.status(500).json({ error: 'Internal server error' });
+      }
+    }
+
+
     if (indexName === 'order') {
       const Model = mongoose.models['orderModel'] || mongoose.model('orderModel', Schema['order'], 'orders');
       const existingDocument = await Model.findOne({
@@ -668,12 +668,12 @@ exports.update = async (req, res, next) => {
     }
     data.updatedOn = new Date().toISOString();
     // Update the document
- const updateOps = { $set: data };
+    const updateOps = { $set: data };
     if (data.$push) updateOps.$push = data.$push;
 
     const updatedData = await Model.findOneAndUpdate(
       { $or: [{ [`${indexName}Id`]: id }, { referenceId: id }] },
-     updateOps,
+      updateOps,
       { new: true, runValidators: true }
     );
 
@@ -702,11 +702,11 @@ exports.update = async (req, res, next) => {
       }
     }
 
-        res.status(200).json(updatedData);
-      } catch (err) {
-        next(new ApiError(err.statusCode || 500, err.message));
-      }
-    };
+    res.status(200).json(updatedData);
+  } catch (err) {
+    next(new ApiError(err.statusCode || 500, err.message));
+  }
+};
 
 
 
@@ -725,7 +725,7 @@ exports.findOne = async (req, res, next) => {
       mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
 
     const allowedFields = Object.keys(Model.schema.paths);
-    
+
     // Build the query based on field availability
     const query = {
       $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
@@ -800,6 +800,90 @@ exports.find = async (req, res, next) => {
     // Initial filter query
     const filterQuery = {};
 
+
+    // -------------------------
+    // ENHANCED DYNAMIC FILTERS WITH RANGE SUPPORT
+    // -------------------------
+    for (const [field, value] of Object.entries(restFilters)) {
+      if (!allowedFields.includes(field)) {
+        console.warn(`Field "${field}" not found in schema, skipping...`);
+        continue;
+      }
+
+      // Skip empty values
+      if (value === undefined || value === null || value === '') {
+        continue;
+      }
+
+      const fieldType = Model.schema.paths[field]?.instance;
+
+      // Handle range objects { from, to }
+      if (typeof value === "object" && value !== null && !Array.isArray(value) &&
+        ("from" in value || "to" in value)) {
+
+        filterQuery[field] = {};
+
+        // Handle 'from' value (greater than or equal)
+        if (value.from !== undefined && value.from !== null && value.from !== '') {
+          if (fieldType === 'Date') {
+            const fromDate = new Date(value.from);
+            if (!isNaN(fromDate)) {
+              filterQuery[field]["$gte"] = fromDate;
+            }
+          } else if (fieldType === 'Number') {
+            const fromNum = Number(value.from);
+            if (!isNaN(fromNum)) {
+              filterQuery[field]["$gte"] = fromNum;
+            }
+          } else {
+            // String or other types
+            filterQuery[field]["$gte"] = value.from;
+          }
+        }
+
+        // Handle 'to' value (less than or equal)
+        if (value.to !== undefined && value.to !== null && value.to !== '') {
+          if (fieldType === 'Date') {
+            const toDate = new Date(value.to);
+            if (!isNaN(toDate)) {
+              filterQuery[field]["$lte"] = toDate;
+            }
+          } else if (fieldType === 'Number') {
+            const toNum = Number(value.to);
+            if (!isNaN(toNum)) {
+              filterQuery[field]["$lte"] = toNum;
+            }
+          } else {
+            // String or other types
+            filterQuery[field]["$lte"] = value.to;
+          }
+        }
+
+        // If no valid range conditions were added, remove the field
+        if (Object.keys(filterQuery[field]).length === 0) {
+          delete filterQuery[field];
+        }
+      }
+      // Handle array values (IN operator)
+      else if (Array.isArray(value) && value.length > 0) {
+        filterQuery[field] = { $in: value };
+      }
+      // Handle exact match
+      else {
+        // For string fields, check if it should be regex or exact match
+        if (fieldType === 'String' && typeof value === 'string' && value.includes('*')) {
+          // Wildcard search: convert * to regex
+          const regexPattern = value.replace(/\*/g, '.*');
+          filterQuery[field] = { $regex: regexPattern, $options: 'i' };
+        } else {
+          filterQuery[field] = value;
+        }
+      }
+    }
+
+    // -------------------------
+    // Date Range Filtering (legacy support)
+    // -------------------------
     // Include documents where isDeleted is false or not present
     // Include documents where isDeleted is false or not present
     if (allowedFields.includes('isDeleted')) {
@@ -822,14 +906,31 @@ exports.find = async (req, res, next) => {
 
     // Date range filter
     const dateField = allowedFields.includes('createdOn') ? 'createdOn' : '_id';
-    const dateFilter = {};
-    if (fromDate) dateFilter.$gte = new Date(fromDate);
-    if (toDate) dateFilter.$lte = new Date(toDate);
-    if (Object.keys(dateFilter).length > 0) {
-      filterQuery[dateField] = dateFilter;
+    if (fromDate || toDate) {
+      // Only add if not already filtered by dynamic filters
+      if (!filterQuery[dateField]) {
+        const dateFilter = {};
+        if (fromDate) {
+          const fromDateObj = new Date(fromDate);
+          if (!isNaN(fromDateObj)) {
+            dateFilter.$gte = fromDateObj;
+          }
+        }
+        if (toDate) {
+          const toDateObj = new Date(toDate);
+          if (!isNaN(toDateObj)) {
+            dateFilter.$lte = toDateObj;
+          }
+        }
+        if (Object.keys(dateFilter).length > 0) {
+          filterQuery[dateField] = dateFilter;
+        }
+      }
     }
 
+    // -------------------------
     // Field-specific search
+    // -------------------------
     if (searchField && search) {
       if (!allowedFields.includes(searchField)) {
         return next(
@@ -839,211 +940,306 @@ exports.find = async (req, res, next) => {
           )
         );
       }
+
+      // Override any existing filter for this field when doing specific search
       filterQuery[searchField] = { $regex: search, $options: 'i' };
     }
 
-    // Global search
-    if (globalSearch && typeof globalSearch === 'string') {
-      const orConditions = [];
-      allowedFields.forEach((field) => {
-        const fieldType = Model.schema.paths[field]?.instance;
-        if (fieldType === 'String') {
-          orConditions.push({ [field]: { $regex: globalSearch, $options: 'i' } });
+    // -------------------------
+    // Global search (string + numeric fields)
+    // -------------------------
+    if (globalSearch && typeof globalSearch === 'string' && globalSearch.trim()) {
+      const searchTerm = globalSearch.trim();
+      // Global search
+      if (globalSearch && typeof globalSearch === 'string') {
+        const orConditions = [];
+
+        allowedFields.forEach((field) => {
+          const fieldType = Model.schema.paths[field]?.instance;
+
+          // Text search for string fields
+          if (fieldType === 'String') {
+            orConditions.push({
+              [field]: { $regex: searchTerm, $options: 'i' }
+            });
+          }
+
+          // Numeric search with tolerance for number fields
+          if (fieldType === 'Number' && !isNaN(Number(searchTerm))) {
+            const numVal = Number(searchTerm);
+
+            // For price and carat fields, use smaller tolerance
+            if (field === 'price' || field === 'carats') {
+              const tolerance = field === 'price' ? 50 : 0.1;
+              orConditions.push({
+                [field]: {
+                  $gte: numVal - tolerance,
+                  $lte: numVal + tolerance
+                }
+              });
+            } else {
+              // For other numeric fields, exact match
+              orConditions.push({ [field]: numVal });
+            }
+          }
+
+          // Exact match for ObjectId fields (like _id)
+          if (fieldType === 'ObjectId' && mongoose.Types.ObjectId.isValid(searchTerm)) {
+            orConditions.push({ [field]: new mongoose.Types.ObjectId(searchTerm) });
+          }
+          if (field === 'price' && !isNaN(Number(globalSearch))) {
+            const numVal = Number(globalSearch);
+            orConditions.push({ [field]: { $gte: numVal - 100, $lte: numVal + 100 } });
+          }
+        });
+        if (orConditions.length > 0) {
+          // If there are existing filters, combine with AND logic
+          if (Object.keys(filterQuery).length > 0) {
+            filterQuery.$and = [
+              { ...filterQuery },
+              { $or: orConditions }
+            ];
+            // Clear the root level filters since they're now in $and
+            Object.keys(filterQuery).forEach(key => {
+              if (key !== '$and') delete filterQuery[key];
+            });
+          } else {
+            filterQuery.$or = orConditions;
+          }
+          filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
+          filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
         }
-        if (field === 'price' && !isNaN(Number(globalSearch))) {
-          const numVal = Number(globalSearch);
-          orConditions.push({ [field]: { $gte: numVal - 100, $lte: numVal + 100 } });
-        }
-      });
-      if (orConditions.length > 0) {
-        filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
-        filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
-      }
-    }
-
-    // Price filter
-    if (minPrice || maxPrice) {
-      filterQuery.price = {};
-      if (minPrice) filterQuery.price.$gte = Number(minPrice);
-      if (maxPrice) filterQuery.price.$lte = Number(maxPrice);
-    }
-
-    // Fetch total count
-    const totalCount = await Model.countDocuments(filterQuery);
-
-    // Fetch documents
-    const documents = await Model.find(filterQuery)
-      .sort(sortOptions)
-      .skip(skip)
-      .limit(parseInt(limit));
-
-    res.status(200).json({
-      data: documents,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      totalPages: Math.ceil(totalCount / limit),
-      totalResults: totalCount
-    });
-  } catch (err) {
-    next(new ApiError(500, err.message));
-  }
-};
-
-// Delete Handler
-exports.remove = async (req, res, next) => {
-  const indexName = req.params.indexName;
-  const id = req.params.id;
-
-  try {
-    if (!id) {
-      return next(new ApiError(400, 'Document ID is required for deletion.'));
-    }
-
-    if (indexName === 'blog') {
-      const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
-      const document = await Model.findOne({
-        $or: [{ blogId: id }, { referenceId: id }]
-      });
-      if (!document) {
-        return next(new ApiError(404, 'Blog not found.', { id }));
       }
 
-      const deletePromises = [];
-    
-      // Delete bannerImage and thumbnailImage from Azure
-      if (document.bannerImage) {
-        deletePromises.push(deleteFromAzureBlob(document.bannerImage));
-      }
-      if (document.thumbnailImage) {
-        deletePromises.push(deleteFromAzureBlob(document.thumbnailImage));
-      }
-    
-      // Delete images embedded in Markdown content
-      if (document.content) {
-        const regex = /!\[.*?\]\((.*?)\)/g;
-        let match;
-        while ((match = regex.exec(document.content)) !== null) {
-          const url = match[1];
-          // Only delete if it's an Azure blob URL (optional safety check)
-          if (url.includes('celora4images.blob.core.windows.net/blog/')) {
-            deletePromises.push(deleteFromAzureBlob(url));
+      // -------------------------
+      // Legacy price filtering (backward compatibility)
+      // -------------------------
+      if ((minPrice || maxPrice) && !filterQuery.price) {
+        // Price filter
+        if (minPrice || maxPrice) {
+          filterQuery.price = {};
+          if (minPrice && !isNaN(Number(minPrice))) {
+            filterQuery.price.$gte = Number(minPrice);
+          }
+          if (maxPrice && !isNaN(Number(maxPrice))) {
+            filterQuery.price.$lte = Number(maxPrice);
+          }
+
+          // Remove empty price filter
+          if (Object.keys(filterQuery.price).length === 0) {
+            delete filterQuery.price;
           }
         }
-      }
 
-      await Promise.all(deletePromises);
+        console.log("Final filterQuery:", JSON.stringify(filterQuery, null, 2));
 
-      await Model.deleteOne({
-        $or: [{ blogId: id }, { referenceId: id }]
-      });
-
-      if (req.user) {
+        // -------------------------
+        // Execute Query with Error Handling
+        // -------------------------
         try {
-          console.log(`Logging delete blog by user ${req.user._id}`);
-          await logAction({
-            userId: req.user._id,
-            userEmail: req.user.email,
-            userRole: req.user.role,
-            action: 'delete',
-            collection: 'blog',
-            payload: { oldData: document },
+          // Get total count for pagination
+          const totalCount = await Model.countDocuments(filterQuery);
+
+          // Get paginated results
+          const documents = await Model.find(filterQuery)
+            .sort(sortOptions)
+            .skip(skip)
+            .limit(parseInt(limit))
+            .lean(); // Use lean() for better performance when you don't need mongoose documents
+
+          // Calculate pagination info
+          const totalPages = Math.ceil(totalCount / parseInt(limit));
+          const hasNextPage = parseInt(page) < totalPages;
+          const hasPrevPage = parseInt(page) > 1;
+
+          res.status(200).json({
+            success: true,
+            data: documents,
+
+            page: parseInt(page),
+            limit: parseInt(limit),
+            totalPages,
+            totalResults: totalCount,
+            hasNextPage,
+            hasPrevPage,
+            nextPage: hasNextPage ? parseInt(page) + 1 : null,
+            prevPage: hasPrevPage ? parseInt(page) - 1 : null,
+
+
+            filters: {
+              applied: Object.keys(filterQuery).length > 0 ? filterQuery : null,
+              sortBy: effectiveSortField,
+              sortOrder: sortDirection === 1 ? 'asc' : 'desc'
+            }
           });
-          console.log('Logged blog deletion successfully');
         } catch (err) {
-          console.error('Logging blog deletion failed:', err);
+          next(new ApiError(500, err.message));
         }
-      }
 
-      return res.status(200).json({
-        message: 'Blog and all associated images deleted successfully.',
-        id
-      });
     }
+  }
 
-    const Model =
-      mongoose.models[`${indexName}Model`] ||
-      mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
 
-    const session = await mongoose.startSession();
-    session.startTransaction();
 
-    try {
-      const document = await Model.findOne({
-        $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-      }).session(session);
+} catch (err) {
+  next(new ApiError(500, err.message));
+}
+};
+    // Delete Handler
+    exports.remove = async (req, res, next) => {
+      const indexName = req.params.indexName;
+      const id = req.params.id;
 
-      if (!document) {
-        await session.abortTransaction();
-        session.endSession();
-        return next(new ApiError(404, 'Document not found.', { id }));
-      }
+      try {
+        if (!id) {
+          return next(new ApiError(400, 'Document ID is required for deletion.'));
+        }
 
-      const deletePromises = [];
-      const currentSchemaImageFields = Schema._imageFields ? Schema._imageFields[indexName] : null;
+        if (indexName === 'blog') {
+          const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
+          const document = await Model.findOne({
+            $or: [{ blogId: id }, { referenceId: id }]
+          });
+          if (!document) {
+            return next(new ApiError(404, 'Blog not found.', { id }));
+          }
 
-      if (currentSchemaImageFields) {
-        for (const [field, type] of Object.entries(currentSchemaImageFields)) {
-          const value = document[field];
-          if (type === 'single' && typeof value === 'string') {
-            deletePromises.push(deleteFromAzureBlob(value));
-          } else if (type === 'multiple' && Array.isArray(value)) {
-            for (const url of value) {
-              if (typeof url === 'string') {
+          const deletePromises = [];
+
+          // Delete bannerImage and thumbnailImage from Azure
+          if (document.bannerImage) {
+            deletePromises.push(deleteFromAzureBlob(document.bannerImage));
+          }
+          if (document.thumbnailImage) {
+            deletePromises.push(deleteFromAzureBlob(document.thumbnailImage));
+          }
+
+          // Delete images embedded in Markdown content
+          if (document.content) {
+            const regex = /!\[.*?\]\((.*?)\)/g;
+            let match;
+            while ((match = regex.exec(document.content)) !== null) {
+              const url = match[1];
+              // Only delete if it's an Azure blob URL (optional safety check)
+              if (url.includes('celora4images.blob.core.windows.net/blog/')) {
                 deletePromises.push(deleteFromAzureBlob(url));
               }
             }
           }
-        }
-      }
 
-      await Promise.all(deletePromises);
+          await Promise.all(deletePromises);
 
-      // Get the sequence of the document to be deleted
-      const deletedSequence = document.sequence;
-
-      // Delete the document
-      await Model.deleteOne({
-        $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-      }).session(session);
-
-      if (req.user) {
-        try {
-          console.log(`Logging delete ${indexName} by user ${req.user._id}`);
-          await logAction({
-            userId: req.user._id,
-            userEmail: req.user.email,
-            userRole: req.user.role,
-            action: 'delete',
-            collection: indexName,
-            payload: document,
+          await Model.deleteOne({
+            $or: [{ blogId: id }, { referenceId: id }]
           });
-          console.log('Logged deletion successfully');
-        } catch (err) {
-          console.error('Logging deletion failed:', err);
+
+          if (req.user) {
+            try {
+              console.log(`Logging delete blog by user ${req.user._id}`);
+              await logAction({
+                userId: req.user._id,
+                userEmail: req.user.email,
+                userRole: req.user.role,
+                action: 'delete',
+                collection: 'blog',
+                payload: { oldData: document },
+              });
+              console.log('Logged blog deletion successfully');
+            } catch (err) {
+              console.error('Logging blog deletion failed:', err);
+            }
+          }
+
+          return res.status(200).json({
+            message: 'Blog and all associated images deleted successfully.',
+            id
+          });
         }
+
+        const Model =
+          mongoose.models[`${indexName}Model`] ||
+          mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
+
+        const session = await mongoose.startSession();
+        session.startTransaction();
+
+        try {
+          const document = await Model.findOne({
+            $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
+          }).session(session);
+
+          if (!document) {
+            await session.abortTransaction();
+            session.endSession();
+            return next(new ApiError(404, 'Document not found.', { id }));
+          }
+
+          const deletePromises = [];
+          const currentSchemaImageFields = Schema._imageFields ? Schema._imageFields[indexName] : null;
+
+          if (currentSchemaImageFields) {
+            for (const [field, type] of Object.entries(currentSchemaImageFields)) {
+              const value = document[field];
+              if (type === 'single' && typeof value === 'string') {
+                deletePromises.push(deleteFromAzureBlob(value));
+              } else if (type === 'multiple' && Array.isArray(value)) {
+                for (const url of value) {
+                  if (typeof url === 'string') {
+                    deletePromises.push(deleteFromAzureBlob(url));
+                  }
+                }
+              }
+            }
+          }
+
+          await Promise.all(deletePromises);
+
+          // Get the sequence of the document to be deleted
+          const deletedSequence = document.sequence;
+
+          // Delete the document
+          await Model.deleteOne({
+            $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
+          }).session(session);
+
+          if (req.user) {
+            try {
+              console.log(`Logging delete ${indexName} by user ${req.user._id}`);
+              await logAction({
+                userId: req.user._id,
+                userEmail: req.user.email,
+                userRole: req.user.role,
+                action: 'delete',
+                collection: indexName,
+                payload: document,
+              });
+              console.log('Logged deletion successfully');
+            } catch (err) {
+              console.error('Logging deletion failed:', err);
+            }
+          }
+
+          if (Model.schema.paths['sequence'] && deletedSequence !== undefined) {
+            await Model.updateMany(
+              { sequence: { $gt: deletedSequence } },
+              { $inc: { sequence: -1 } },
+              { session }
+            );
+          }
+
+          await session.commitTransaction();
+          session.endSession();
+
+          res.status(200).json({
+            message: 'Document and associated media deleted successfully.',
+            id
+          });
+        } catch (err) {
+          await session.abortTransaction();
+          session.endSession();
+          return next(new ApiError(err.statusCode || 500, err.message));
+        }
+      } catch (err) {
+        next(new ApiError(err.statusCode || 500, err.message));
       }
-
-      if (Model.schema.paths['sequence'] && deletedSequence !== undefined) {
-        await Model.updateMany(
-          { sequence: { $gt: deletedSequence } },
-          { $inc: { sequence: -1 } },
-          { session }
-        );
-      }
-
-      await session.commitTransaction();
-      session.endSession();
-
-      res.status(200).json({
-        message: 'Document and associated media deleted successfully.',
-        id
-      });
-    } catch (err) {
-      await session.abortTransaction();
-      session.endSession();
-      return next(new ApiError(err.statusCode || 500, err.message));
-    }
-  } catch (err) {
-    next(new ApiError(err.statusCode || 500, err.message));
-  }
-};
+    };
