@@ -1395,11 +1395,7 @@ const schemas = {
     status: { type: Boolean, default: true }, // Active or Inactive
 
     // Category-wise like 'Engagement Rings', etc.
-    discountCategory: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Product',
-      required: true
-    },
+    discountCategory: { type: String, enum: ['Engagement Rings', 'Wedding Bands','Earrings','Bracelet','Pendant','Diamond'] },
 
     // Allow for all or selected products
     allowThisDiscount: {
@@ -1412,7 +1408,7 @@ const schemas = {
     selectedProductIds: [
       {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'Product'
+        ref: 'jewelry'
       }
     ],
 
