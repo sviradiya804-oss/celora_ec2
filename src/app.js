@@ -118,6 +118,8 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use('/api', logRoutes);
 app.use('/api/wishlist', wishlistRoute);
 app.use('/api/diamondrate', diamondRateRoute);
+const vendorRoutes = require('./routes/vendor.routes');
+app.use('/api/vendor', vendorRoutes);
 
 app.use('/api', require('./routes/route'));
 

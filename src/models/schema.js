@@ -1241,6 +1241,7 @@ const schemas = {
 
   //---vendor Portal ---//
   vendor: {
+    vendorId: { type: String, unique: true },
     first_name: { type: String, required: true }, // Vendor's first name
     last_name: { type: String, required: true }, // Vendor's last name
     email: { type: String, required: true, unique: true }, // Vendor's email address
@@ -1253,13 +1254,143 @@ const schemas = {
       required: true,
       enum: [
         'Natural Diamond',
-        'Lab Grown Diamnod',
+        'Lab Grown Diamond',
         'Natural Melle Diamond',
         'Lab Grown Melle Diamond',
-        'Jewelery'
+        'Jewelry'
       ]
     },
-    password: { type: String, required: true } // Vendor's password
+    password: { type: String, required: true }, // Vendor's password
+  adminVendorPassword: { type: String, required: false }, // Admin-as-vendor password
+    
+    // Enhanced documents structure with key-value pairs
+    documents: [{
+      documentType: { type: String, required: true }, // 'passport', 'pancard', 'businessCard', 'ownerProof', etc.
+      documentUrl: { type: String, required: true },
+      uploadedAt: { type: Date, default: Date.now },
+      verificationStatus: { 
+        type: String, 
+        enum: ['pending', 'verified', 'rejected'], 
+        default: 'pending' 
+      },
+      rejectionReason: { type: String }
+    }],
+    
+    // Overall vendor verification status
+    verificationStatus: { 
+      type: String, 
+      enum: ['pending', 'approved', 'rejected'], 
+      default: 'pending' 
+    },
+    
+    // KYC and availability data
+    availability: {
+      is24x7: { type: Boolean, default: false },
+      workingDays: [{
+        day: { type: String, enum: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] },
+        startTime: { type: String },
+        endTime: { type: String },
+        isActive: { type: Boolean, default: true }
+      }]
+    },
+    
+    // Business details
+    businessDetails: {
+      gstNumber: { type: String },
+      companyAddress: { type: String },
+      phoneNumber: { type: String },
+      passportNumber: { type: String }
+    },
+    
+    // Admin approval
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: { type: Date },
+    rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    rejectedAt: { type: Date },
+    rejectionReason: { type: String },
+    
+    // Profile completion
+    profileCompleteness: { type: Number, default: 0 }, // Percentage
+    
+    isActive: { type: Boolean, default: true },
+    isDeleted: { type: Boolean, default: false },
+    createdOn: { type: Date, default: Date.now },
+    updatedOn: { type: Date, default: Date.now }
+  },
+
+  // Vendor Diamond Schema
+  vendorDiamond: {
+    vendorDiamondId: { type: String, unique: true },
+    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor', required: true },
+    
+    // Diamond details (similar to existing diamond schema)
+    diamondId: { type: String, unique: true, required: true },
+    stock_id: { type: String, unique: true, required: true },
+    ReportNo: { type: String },
+    shape: { type: String, required: true },
+    carats: { type: Number, required: true },
+    col: { type: String }, // Color grade
+    clar: { type: String }, // Clarity grade
+    cut: { type: String }, // Cut grade
+    pol: { type: String }, // Polish grade
+    symm: { type: String }, // Symmetry grade
+    flo: { type: String }, // Fluorescence
+    floCol: { type: String }, // Fluorescence color
+    length: { type: Number },
+    width: { type: Number },
+    height: { type: Number },
+    depth: { type: Number },
+    table: { type: Number },
+    culet: { type: String },
+    lab: { type: String },
+    girdle: { type: String },
+    eyeClean: { type: String },
+    brown: { type: String, enum: ["Yes", "No", ''], default: 'No' },
+    green: { type: String, enum: ["Yes", "No", ''], default: 'No' },
+    milky: { type: String, enum: ["Yes", "No", ''], default: 'No' },
+    discount: { type: String },
+    price: { type: Number },
+    price_per_carat: { type: Number },
+    
+    // Media
+    video: { type: String },
+    image: { type: String },
+    pdf: { type: String },
+    
+    // Additional details
+    mine_of_origin: { type: String },
+    canada_mark_eligible: { type: Boolean },
+    is_returnable: { type: String, enum: ["Y", "N"] },
+    lg: { type: String }, // Type/category
+    markup_price: { type: Number },
+    markup_currency: { type: String },
+    ReturnDays: { type: Number },
+    
+    // Vendor specific fields
+    vendorPrice: { type: Number }, // Vendor's selling price
+    vendorCurrency: { type: String, default: 'USD' },
+    availabilityStatus: { 
+      type: String, 
+      enum: ['available', 'sold', 'on_hold', 'reserved'], 
+      default: 'available' 
+    },
+    
+    // Admin verification
+    verificationStatus: { 
+      type: String, 
+      enum: ['pending', 'approved', 'rejected'], 
+      default: 'pending' 
+    },
+    verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    verifiedAt: { type: Date },
+    rejectionReason: { type: String },
+    
+    // Timestamps
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor' },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor' },
+    isDeleted: { type: Boolean, default: false },
+    createdOn: { type: Date, default: Date.now },
+    updatedOn: { type: Date, default: Date.now }
   },
 
   //--Add Product Catagory--//
