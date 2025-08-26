@@ -2,83 +2,96 @@ const mongoose = require('mongoose');
 const ErrorResponse = require('../utils/errorResponse');
 const User = require('../models/User');
 
-//  Safe way to import Role model without causing OverwriteModelError
+// Safe way to import Role model without causing OverwriteModelError
 const Role = mongoose.models.Role || mongoose.model('Role', require('../models/Role').schema);
 
 const checkRolePermission = (...roles) => {
-  console.log(roles, 'roles in checkRolePermission middleware');
+  const normalized = roles.map((r) => String(r).toUpperCase());
   return (req, res, next) => {
-    if (!req.user || !roles.includes(req.user.role)) {
-      return next(new ErrorResponse(`Access denied for role: ${req.user?.role || 'none'}`, 403));
-    }
-    next();
+    if (!req.user) return next(new ErrorResponse('Access denied: no user', 403));
+
+    const userRole = req.user.role;
+    const roleName = userRole && userRole.name ? String(userRole.name).toUpperCase() : null;
+    const roleId = userRole && userRole._id ? String(userRole._id) : null;
+
+    if (roleName && normalized.includes(roleName)) return next();
+    if (roleId && normalized.includes(roleId.toUpperCase())) return next();
+
+    return next(
+      new ErrorResponse(`Access denied for role: ${roleName || roleId || 'unknown'}`, 403)
+    );
   };
+};
+
+// Normalize permissions into { resource, actions: [] }
+const normalizePermissions = (perms) => {
+  const out = [];
+  if (!Array.isArray(perms)) return out;
+  perms.forEach((p) => {
+    if (!p) return;
+    if (typeof p === 'string') {
+      const [resource, action] = p.split(':');
+      if (action) out.push({ resource, actions: [action] });
+      else out.push({ resource, actions: [] });
+    } else if (typeof p === 'object') {
+      const resource = p.resource || p.name || p.resourceName;
+      const actions = Array.isArray(p.actions) ? p.actions : p.actions ? [p.actions] : [];
+      if (resource) out.push({ resource, actions });
+    }
+  });
+  return out;
 };
 
 const checkPermission = (action) => {
   return async (req, res, next) => {
     try {
-      console.log('---- checkPermission middleware start ----');
-
       let user = req.user;
 
-      // 🧑‍💻 If no logged-in user, treat as GUEST
       if (!user) {
-        console.log('No user logged in, treating as GUEST');
         const guestRole = await Role.findOne({ name: 'GUEST' });
-        if (!guestRole) {
+        if (!guestRole)
           return res.status(403).json({ message: 'Access denied: GUEST role not defined' });
-        }
-        user = {
-          _id: null,
-          role: guestRole
-        };
+        user = { _id: null, role: guestRole, permissions: [] };
       } else {
-        // 👤 Logged-in user – fetch from DB with populated role
         const populatedUser = await User.findById(user._id).populate('role');
-        if (!populatedUser) {
+        if (!populatedUser)
           return res.status(401).json({ message: 'Unauthorized: User not found' });
-        }
-
-        // 👻 If user exists but has no role, fallback to GUEST
         if (!populatedUser.role) {
-          console.log('User has no role assigned, fallback to GUEST');
           const guestRole = await Role.findOne({ name: 'GUEST' });
-          if (!guestRole) {
+          if (!guestRole)
             return res.status(403).json({ message: 'Access denied: GUEST role not defined' });
-          }
           populatedUser.role = guestRole;
         }
-
         user = populatedUser;
       }
 
-      // 📦 Get the resource from request params
       const resource = req.params.indexName;
-      console.log('Resource from req.params.indexName:', resource);
-      console.log(user.role.permissions, 'User role permissions');
-      const rolePermissions = user.role?.permissions;
 
-      if (!Array.isArray(rolePermissions)) {
-        return res.status(403).json({ message: 'Forbidden: Role permissions invalid or missing' });
+      const rolePerms = normalizePermissions(user.role?.permissions || []);
+      const userPerms = normalizePermissions(user.permissions || []);
+
+      // Build permission map: resource -> Set(actions)
+      const permissionMap = new Map();
+      const apply = (perms) => {
+        perms.forEach((p) => {
+          const resKey = String(p.resource);
+          const set = permissionMap.get(resKey) || new Set();
+          (p.actions || []).forEach((a) => set.add(a));
+          permissionMap.set(resKey, set);
+        });
+      };
+
+      apply(rolePerms);
+      apply(userPerms); // user permissions additive (overrides could be implemented later)
+
+      const actionsForResource = permissionMap.get(resource) || new Set();
+      if (!actionsForResource.has(action)) {
+        return res.status(403).json({ message: "Forbidden: You don't have permission." });
       }
 
-      //  Check if role allows action on resource
-      const allowed = rolePermissions.some((permission) => {
-        const matchResource = permission.resource === resource;
-        const matchAction =
-          Array.isArray(permission.actions) && permission.actions.includes(action);
-        return matchResource && matchAction;
-      });
-
-      if (!allowed) {
-        return res.status(403).json({ message: 'Forbidden: You don’t have permission.' });
-      }
-
-      console.log('Permission granted. Proceeding to next middleware');
-      next();
-    } catch (error) {
-      console.error('Error in checkPermission middleware:', error);
+      return next();
+    } catch (err) {
+      console.error('Error in checkPermission middleware:', err);
       return res.status(500).json({ message: 'Internal server error' });
     }
   };
