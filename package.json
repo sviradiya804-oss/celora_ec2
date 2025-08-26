@@ -8,7 +8,7 @@
     "dev": "nodemon src/server.js",
     "pm2": "pm2 start ecosystem.config.js",
     "test": "echo \"No tests yet\" && exit 0",
-    "seed": "node src/seed.js",
+   
     "swagger": "node src/scripts/generate-swagger.js",
     "postman-collection": "node src/scripts/generate-postman-collection.js",
     "prepare": "husky install",
