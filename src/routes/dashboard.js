@@ -43,18 +43,35 @@ router.get("/", async (req, res) => {
       }
     });
 
-    // Get orders within date range
-    const orders = await Order.find({ 
-      createdOn: { $gte: from, $lte: to } 
+    // Get orders within date range using orderedOn (most reliable date field)
+    // Note: Using orderedOn instead of createdOn due to data consistency issues
+    const orders = await Order.find({
+      $or: [
+        { orderedOn: { $gte: from, $lte: to } },
+        { 
+          $and: [
+            { orderedOn: { $exists: false } },
+            { createdOn: { $gte: from, $lte: to } }
+          ]
+        }
+      ]
     });
     console.log(`Found ${orders.length} orders in date range`);
 
     // Filter orders by status (using correct field names from schema)
-    const confirmedOrders = orders.filter(order => 
+    // Added validation to ensure orders have valid status and total fields
+    const validOrders = orders.filter(order => order.status && order.total !== undefined && order.total !== null);
+    const confirmedOrders = validOrders.filter(order => 
       ['Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered'].includes(order.status)
     );
-    const cancelledOrders = orders.filter(order => order.status === 'Cancelled');
-    const pendingOrders = orders.filter(order => order.status === 'Pending');
+    const cancelledOrders = validOrders.filter(order => order.status === 'Cancelled');
+    const pendingOrders = validOrders.filter(order => order.status === 'Pending');
+    
+    // Log any data quality issues
+    const invalidOrders = orders.filter(order => !order.status || order.total === undefined || order.total === null);
+    if (invalidOrders.length > 0) {
+      console.log(`Warning: ${invalidOrders.length} orders have invalid status or total fields`);
+    }
 
     // Calculate order metrics
     const activeOrdersMetrics = {
@@ -114,7 +131,7 @@ router.get("/", async (req, res) => {
         totalItems: inventoryDocs.length || 0
       },
       orders: {
-        total: orders.length,
+        total: validOrders.length,
         confirmed: confirmedOrders.length,
         pending: pendingOrders.length,
         cancelled: cancelledOrders.length,
