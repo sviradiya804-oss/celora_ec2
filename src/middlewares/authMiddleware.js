@@ -1,9 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const mongoose = require('mongoose');
-
-// 🧠 Safe load of Role model
-const Role = mongoose.models.Role || mongoose.model('Role', require('../models/Role').schema);
+const Role = require('../models/Role');
 
 // HTTP method to action mapping
 const methodToActionMap = {
@@ -56,3 +54,6 @@ exports.protect = async (req, res, next) => {
     return res.status(401).json({ message: 'Token failed or unauthorized' });
   }
 };
+
+// Export authenticate as an alias for protect
+exports.authenticate = exports.protect;

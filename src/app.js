@@ -33,6 +33,7 @@ const dashboardRoutes = require("./routes/dashboard");
 const logRoutes = require('./routes/adminLogRoutes');
 const testEmailRoutes = require('./routes/testEmailRoutes');
 const diamondRateRoute = require('./routes/diamondrateimportRoute');
+const rbacRoutes = require('./routes/rbacRoutes');
 
 const swaggerDocument = YAML.parse(fs.readFileSync(swaggerPath, 'utf8'));
 const client = require('prom-client');
@@ -118,6 +119,7 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use('/api', logRoutes);
 app.use('/api/wishlist', wishlistRoute);
 app.use('/api/diamondrate', diamondRateRoute);
+app.use('/api/v1/rbac', rbacRoutes);
 const vendorRoutes = require('./routes/vendor.routes');
 app.use('/api/vendor', vendorRoutes);
 
