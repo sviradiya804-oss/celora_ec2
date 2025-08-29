@@ -1452,6 +1452,7 @@ const schemas = {
   //---banner Page---//
   banner: {
     category: {
+      type: String,
       enum: [
         'Home',
         'Engagement ring',
@@ -1483,7 +1484,7 @@ const schemas = {
         ],
        
       },
-mobilehotspots: {
+    mobilehotspots: {
         type: [
           {
         
