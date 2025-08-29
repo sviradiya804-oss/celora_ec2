@@ -1,7 +1,16 @@
 const jwt = require('jsonwebtoken');
 
 const generateToken = (user) => {
-  return jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
+  // Enhanced JWT payload with permissions for RBAC system
+  const payload = {
+    id: user._id,
+    role: user.role?._id || user.role,
+    roleName: user.role?.name || 'UNKNOWN',
+    permissions: user.permissions || [],
+    permissionsSource: user.permissionsSource || 'role'
+  };
+
+  return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });
 };
 
 module.exports = generateToken;

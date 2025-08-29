@@ -1,9 +1,7 @@
 const mongoose = require('mongoose');
 const ErrorResponse = require('../utils/errorResponse');
 const User = require('../models/User');
-
-// Safe way to import Role model without causing OverwriteModelError
-const Role = mongoose.models.Role || mongoose.model('Role', require('../models/Role').schema);
+const Role = require('../models/Role');
 
 const checkRolePermission = (...roles) => {
   const normalized = roles.map((r) => String(r).toUpperCase());

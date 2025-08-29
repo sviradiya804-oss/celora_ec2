@@ -21,6 +21,14 @@ const userSchema = new mongoose.Schema(
     },
     googleId: { type: String }, // for future Google login
 
+    // User-level permissions (overrides/additions to role permissions)
+    permissions: [
+      {
+        resource: { type: String }, // e.g., 'blog', 'product', 'data'
+        actions: [String] // e.g., ['create', 'read', 'update', 'delete']
+      }
+    ],
+
     // Stripe integration
     stripeCustomerId: { type: String }, // Store Stripe customer ID for saved payment methods
 

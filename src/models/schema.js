@@ -1471,7 +1471,7 @@ const schemas = {
     mobileMediaAltText: { type: String },
     buttonText: { type: String }, // Text for the button
     buttonUrl: { type: String }, // URL to redirect when the button is clicked
-    hotspots: {
+    desktophotspots: {
         type: [
           {
             productName: { type: String },
@@ -1481,9 +1481,19 @@ const schemas = {
             y: { type: Number, required: true }
           }
         ],
-        default: undefined //
+       
       },
-
+mobilehotspots: {
+        type: [
+          {
+        
+            productUrl: { type: String },
+            x: { type: Number, required: true },
+            y: { type: Number, required: true }
+          }
+        ],
+ 
+      },
     isActive: { type: Boolean, default: true },
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
