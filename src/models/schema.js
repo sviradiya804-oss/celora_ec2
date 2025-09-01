@@ -492,7 +492,7 @@ const schemas = {
   },
  //diamondrates
   diamondrate: {
-    diamondrateId: { type: String },
+   diamondRateId: { type: String, unique: true }, // Fixed: use diamondRateId and make it unique
     Shapename: {type:mongoose.Schema.Types.ObjectId, ref: 'shape' }, // e.g., 'Premium Diamonds', 'Value Diamonds'
      diamondType: {
       type: String,
