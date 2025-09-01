@@ -74,6 +74,7 @@ const COLOR_CODE_MAP = {
 exports.importDiamondRate = async (req, res, next) => {
   try {
     const { source } = req.body;
+    
     if (!req.files || req.files.length === 0) {
       return next(new ApiError(400, 'No Excel file uploaded.'));
     }
@@ -196,12 +197,12 @@ exports.importDiamondRate = async (req, res, next) => {
           continue;
         }
 
-        // Generate a unique diamondratesId for each entry
+        // Generate a unique diamondRateId for each entry
         const diamondRateId = uuidv4();
 
         // Push the entry with dynamic weight and rate (allowing 0 values if the other has data)
         entries.push({
-          diamondratesId: diamondRateId,
+          diamondRateId: diamondRateId, // Fixed: use diamondRateId instead of diamondratesId
           shape: shape.trim(),
           weight: weightValue, // Use the dynamic weight (can be 0 if rate > 0)
           size: size ? size.toString().trim() : null,
@@ -232,11 +233,19 @@ exports.importDiamondRate = async (req, res, next) => {
     // Log the entries being inserted for debugging
     console.log('Entries to insert:', entries);
 
-    // Ensure no `null` or `undefined` diamondratesId before insertion
+    // Clean up any existing records with null diamondRateId to avoid conflicts
+    try {
+      await DiamondRate.deleteMany({ diamondRateId: null });
+      console.log('Cleaned up records with null diamondRateId');
+    } catch (cleanupErr) {
+      console.warn('Could not clean up null diamondRateId records:', cleanupErr.message);
+    }
+
+    // Ensure no `null` or `undefined` diamondRateId before insertion
     entries.forEach(entry => {
-      if (!entry.diamondratesId) {
-        console.error('Entry without diamondratesId:', entry);
-        entry.diamondratesId = uuidv4(); // Ensure a new UUID is set if missing
+      if (!entry.diamondRateId) {
+        console.error('Entry without diamondRateId:', entry);
+        entry.diamondRateId = uuidv4(); // Ensure a new UUID is set if missing
       }
     });
 
