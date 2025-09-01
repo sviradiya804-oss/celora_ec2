@@ -727,9 +727,16 @@ exports.findOne = async (req, res, next) => {
     const allowedFields = Object.keys(Model.schema.paths);
 
     // Build the query based on field availability
-    const query = {
-      $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-    };
+    let orConditions = [
+      { [`${indexName}Id`]: id },
+      { referenceId: id }
+    ];
+    // If id is a valid ObjectId, also match _id
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      orConditions.push({ _id: new mongoose.Types.ObjectId(id) });
+    }
+
+    let query = { $or: orConditions };
 
     // Only add `isDeleted: false` if field exists
     if (allowedFields.includes('isDeleted')) {
@@ -737,6 +744,10 @@ exports.findOne = async (req, res, next) => {
         { $and: [{ [`${indexName}Id`]: id }, { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }] },
         { $and: [{ referenceId: id }, { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }] }
       ];
+      // Also add _id match if id is ObjectId
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        query.$or.push({ $and: [{ _id: new mongoose.Types.ObjectId(id) }, { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }] });
+      }
     }
 
     const document = await Model.findOne(query);
