@@ -10,7 +10,8 @@ const {
   sendManufacturingEmail,
   sendQualityAssuranceEmail,
   sendOutForDeliveryEmail,
-  sendDeliveredEmail, sendRetailerVerificationEmail,
+  sendDeliveredEmail,
+  sendRetailerVerificationEmail,
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
 
@@ -25,30 +26,38 @@ exports.insert = async (req, res, next) => {
     mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
   const hasSequence = Model.schema.paths['sequence'];
 
-
   try {
-
     if (indexName === 'blog') {
-      console.log("Inserting blog");
+      console.log('Inserting blog');
 
       if (!req.files || !Array.isArray(req.files)) {
-        console.log("No files or req.files is not an array.");
-        return res.status(400).json({ success: false, message: "No files uploaded or invalid file format." });
+        console.log('No files or req.files is not an array.');
+        return res
+          .status(400)
+          .json({ success: false, message: 'No files uploaded or invalid file format.' });
       }
 
-      let data = { ...body };  // << Important initialization
+      let data = { ...body }; // << Important initialization
 
-      const bannerImageFile = req.files.find(file => file.fieldname === 'bannerImage');
-      const thumbnailImageFile = req.files.find(file => file.fieldname === 'thumbnailImage');
-      const imagesFiles = req.files.filter(file => file.fieldname === 'images');
+      const bannerImageFile = req.files.find((file) => file.fieldname === 'bannerImage');
+      const thumbnailImageFile = req.files.find((file) => file.fieldname === 'thumbnailImage');
+      const imagesFiles = req.files.filter((file) => file.fieldname === 'images');
 
       if (bannerImageFile) {
-        console.log("Inserting bannerImage");
-        data.bannerImage = await uploadToAzureBlob(bannerImageFile.buffer, bannerImageFile.originalname, 'blog');
+        console.log('Inserting bannerImage');
+        data.bannerImage = await uploadToAzureBlob(
+          bannerImageFile.buffer,
+          bannerImageFile.originalname,
+          'blog'
+        );
       }
 
       if (thumbnailImageFile) {
-        data.thumbnailImage = await uploadToAzureBlob(thumbnailImageFile.buffer, thumbnailImageFile.originalname, 'blog');
+        data.thumbnailImage = await uploadToAzureBlob(
+          thumbnailImageFile.buffer,
+          thumbnailImageFile.originalname,
+          'blog'
+        );
       }
 
       if (imagesFiles.length > 0) {
@@ -72,7 +81,8 @@ exports.insert = async (req, res, next) => {
       data.updatedOn = new Date().toISOString();
 
       // Save to DB
-      const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
+      const Model =
+        mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
       const document = new Model(data);
       const savedData = await document.save();
 
@@ -84,18 +94,18 @@ exports.insert = async (req, res, next) => {
             userRole: req.user.role,
             action: 'create',
             collection: indexName,
-            payload: savedData,
+            payload: savedData
           });
-          console.log("Blog insert logged successfully");
+          console.log('Blog insert logged successfully');
         } catch (err) {
-          console.error("Blog insert logging failed:", err);
+          console.error('Blog insert logging failed:', err);
         }
       }
 
       return res.status(201).json({
         success: true,
         data: savedData,
-        responseTimestamp: new Date().toISOString(),
+        responseTimestamp: new Date().toISOString()
       });
     }
 
@@ -110,7 +120,6 @@ exports.insert = async (req, res, next) => {
         new ApiError(400, `"${indexName}" does not support bulk insert due to sequence handling.`)
       );
     }
-
 
     //  SINGLE INSERT (With file upload, sequence, images, etc.)
     if (!isBulk) {
@@ -201,7 +210,7 @@ exports.insert = async (req, res, next) => {
       await updateExchangeRates();
     }
 
-    console.log("Starting bulk insert logging");
+    console.log('Starting bulk insert logging');
     if (req.user) {
       try {
         await logAction({
@@ -210,11 +219,11 @@ exports.insert = async (req, res, next) => {
           userRole: req.user.role,
           action: 'create',
           collection: indexName,
-          payload: insertedDocs,
+          payload: insertedDocs
         });
-        console.log("Bulk insert logged successfully");
+        console.log('Bulk insert logged successfully');
       } catch (err) {
-        console.error("Bulk insert logging failed:", err);
+        console.error('Bulk insert logging failed:', err);
       }
     }
 
@@ -243,7 +252,8 @@ exports.update = async (req, res, next) => {
     }
     if (indexName === 'blog') {
       // 1. Get the existing document
-      const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
+      const Model =
+        mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
       const existingDocument = await Model.findOne({
         $or: [{ blogId: id }, { referenceId: id }]
       });
@@ -252,25 +262,33 @@ exports.update = async (req, res, next) => {
       }
 
       // 2. Handle bannerImage
-      const bannerImageFile = req.files.find(file => file.fieldname === 'bannerImage');
+      const bannerImageFile = req.files.find((file) => file.fieldname === 'bannerImage');
       if (bannerImageFile) {
         if (existingDocument.bannerImage) {
           await deleteFromAzureBlob(existingDocument.bannerImage);
         }
-        data.bannerImage = await uploadToAzureBlob(bannerImageFile.buffer, bannerImageFile.originalname, 'blog');
+        data.bannerImage = await uploadToAzureBlob(
+          bannerImageFile.buffer,
+          bannerImageFile.originalname,
+          'blog'
+        );
       }
 
       // 3. Handle thumbnailImage
-      const thumbnailImageFile = req.files.find(file => file.fieldname === 'thumbnailImage');
+      const thumbnailImageFile = req.files.find((file) => file.fieldname === 'thumbnailImage');
       if (thumbnailImageFile) {
         if (existingDocument.thumbnailImage) {
           await deleteFromAzureBlob(existingDocument.thumbnailImage);
         }
-        data.thumbnailImage = await uploadToAzureBlob(thumbnailImageFile.buffer, thumbnailImageFile.originalname, 'blog');
+        data.thumbnailImage = await uploadToAzureBlob(
+          thumbnailImageFile.buffer,
+          thumbnailImageFile.originalname,
+          'blog'
+        );
       }
 
       // 4. Handle images for Markdown content
-      const imagesFiles = req.files.filter(file => file.fieldname === 'images');
+      const imagesFiles = req.files.filter((file) => file.fieldname === 'images');
       if (imagesFiles.length > 0) {
         let content = data.content || existingDocument.content || '';
         for (let i = 0; i < imagesFiles.length; i++) {
@@ -330,26 +348,21 @@ exports.update = async (req, res, next) => {
 
           retailer.selectedCoupon = coupon._id;
 
-          await sendRetailerCouponEmail(
-            retailer.Comapnyemail,
-            retailer.Firstname,
-            coupon
-          );
+          await sendRetailerCouponEmail(retailer.Comapnyemail, retailer.Firstname, coupon);
         }
 
         await retailer.save();
 
         return res.json({ message: 'Retailer updated successfully.' });
-
       } catch (err) {
         console.error('Error updating retailer:', err);
         return res.status(500).json({ error: 'Internal server error' });
       }
     }
 
-
     if (indexName === 'order') {
-      const Model = mongoose.models['orderModel'] || mongoose.model('orderModel', Schema['order'], 'orders');
+      const Model =
+        mongoose.models['orderModel'] || mongoose.model('orderModel', Schema['order'], 'orders');
       const existingDocument = await Model.findOne({
         $or: [{ orderId: id }, { referenceId: id }]
       });
@@ -373,7 +386,10 @@ exports.update = async (req, res, next) => {
       // Handle file uploads for progress images
       const uploadedImageUrls = {};
       if (req.files && req.files.length > 0) {
-        console.log('Files uploaded:', req.files.map(f => ({ fieldname: f.fieldname, originalname: f.originalname })));
+        console.log(
+          'Files uploaded:',
+          req.files.map((f) => ({ fieldname: f.fieldname, originalname: f.originalname }))
+        );
 
         for (const file of req.files) {
           const fieldName = file.fieldname;
@@ -454,7 +470,11 @@ exports.update = async (req, res, next) => {
           data.status = 'Confirmed';
           emailStage = 'Confirmed';
           try {
-            emailResult = await sendOrderConfirmedEmail(email, emailData, data.progress.confirmed.confirmedImages || []);
+            emailResult = await sendOrderConfirmedEmail(
+              email,
+              emailData,
+              data.progress.confirmed.confirmedImages || []
+            );
             emailSent = true;
           } catch (err) {
             console.error('[Order][Email] Confirmed error:', err);
@@ -465,7 +485,11 @@ exports.update = async (req, res, next) => {
         if (data.progress.manufacturing) {
           emailStage = 'Manufacturing';
           try {
-            emailResult = await sendManufacturingEmail(email, emailData, data.progress.manufacturing.manufacturingImages || []);
+            emailResult = await sendManufacturingEmail(
+              email,
+              emailData,
+              data.progress.manufacturing.manufacturingImages || []
+            );
             emailSent = true;
           } catch (err) {
             console.error('[Order][Email] Manufacturing error:', err);
@@ -476,7 +500,11 @@ exports.update = async (req, res, next) => {
         if (data.progress.qualityAssurance) {
           emailStage = 'Quality Assurance';
           try {
-            emailResult = await sendQualityAssuranceEmail(email, emailData, data.progress.qualityAssurance.qualityAssuranceImages || []);
+            emailResult = await sendQualityAssuranceEmail(
+              email,
+              emailData,
+              data.progress.qualityAssurance.qualityAssuranceImages || []
+            );
             emailSent = true;
           } catch (err) {
             console.error('[Order][Email] Quality Assurance error:', err);
@@ -487,7 +515,11 @@ exports.update = async (req, res, next) => {
         if (data.progress.outForDelivery) {
           emailStage = 'Out For Delivery';
           try {
-            emailResult = await sendOutForDeliveryEmail(email, emailData, data.progress.outForDelivery.outForDeliveryImages || []);
+            emailResult = await sendOutForDeliveryEmail(
+              email,
+              emailData,
+              data.progress.outForDelivery.outForDeliveryImages || []
+            );
             emailSent = true;
           } catch (err) {
             console.error('[Order][Email] Out For Delivery error:', err);
@@ -694,7 +726,7 @@ exports.update = async (req, res, next) => {
           userRole: req.user.role,
           action: 'update',
           collection: indexName,
-          payload: updatedData,
+          payload: updatedData
         });
         console.log('Logged update successfully');
       } catch (err) {
@@ -707,8 +739,6 @@ exports.update = async (req, res, next) => {
     next(new ApiError(err.statusCode || 500, err.message));
   }
 };
-
-
 
 // Find One Handler
 exports.findOne = async (req, res, next) => {
@@ -741,8 +771,18 @@ exports.findOne = async (req, res, next) => {
     // Only add `isDeleted: false` if field exists
     if (allowedFields.includes('isDeleted')) {
       query.$or = [
-        { $and: [{ [`${indexName}Id`]: id }, { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }] },
-        { $and: [{ referenceId: id }, { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }] }
+        {
+          $and: [
+            { [`${indexName}Id`]: id },
+            { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }
+          ]
+        },
+        {
+          $and: [
+            { referenceId: id },
+            { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }
+          ]
+        }
       ];
       // Also add _id match if id is ObjectId
       if (mongoose.Types.ObjectId.isValid(id)) {
@@ -829,10 +869,12 @@ exports.find = async (req, res, next) => {
       if (typeof value === 'object' && !Array.isArray(value) && (value.from || value.to)) {
         filterQuery[field] = {};
         if (value.from) {
-          filterQuery[field].$gte = fieldType === 'Date' ? new Date(value.from) : Number(value.from) || value.from;
+          filterQuery[field].$gte =
+            fieldType === 'Date' ? new Date(value.from) : Number(value.from) || value.from;
         }
         if (value.to) {
-          filterQuery[field].$lte = fieldType === 'Date' ? new Date(value.to) : Number(value.to) || value.to;
+          filterQuery[field].$lte =
+            fieldType === 'Date' ? new Date(value.to) : Number(value.to) || value.to;
         }
         if (Object.keys(filterQuery[field]).length === 0) delete filterQuery[field];
       }
@@ -866,7 +908,12 @@ exports.find = async (req, res, next) => {
     // Field-specific search
     if (searchField && search) {
       if (!allowedFields.includes(searchField)) {
-        return next(new ApiError(400, `Invalid searchField "${searchField}". Allowed: ${allowedFields.join(', ')}`));
+        return next(
+          new ApiError(
+            400,
+            `Invalid searchField "${searchField}". Allowed: ${allowedFields.join(', ')}`
+          )
+        );
       }
       filterQuery[searchField] = { $regex: search, $options: 'i' };
     }
@@ -934,7 +981,6 @@ exports.find = async (req, res, next) => {
         sortOrder: sortDirection === 1 ? 'asc' : 'desc'
       }
     });
-
   } catch (err) {
     next(new ApiError(500, err.message));
   }
@@ -950,7 +996,8 @@ exports.remove = async (req, res, next) => {
     }
 
     if (indexName === 'blog') {
-      const Model = mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
+      const Model =
+        mongoose.models['blogModel'] || mongoose.model('blogModel', Schema['blog'], 'blogs');
       const document = await Model.findOne({
         $or: [{ blogId: id }, { referenceId: id }]
       });
@@ -996,7 +1043,7 @@ exports.remove = async (req, res, next) => {
             userRole: req.user.role,
             action: 'delete',
             collection: 'blog',
-            payload: { oldData: document },
+            payload: { oldData: document }
           });
           console.log('Logged blog deletion successfully');
         } catch (err) {
@@ -1065,7 +1112,7 @@ exports.remove = async (req, res, next) => {
             userRole: req.user.role,
             action: 'delete',
             collection: indexName,
-            payload: document,
+            payload: document
           });
           console.log('Logged deletion successfully');
         } catch (err) {

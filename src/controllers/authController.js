@@ -30,12 +30,26 @@ exports.register = async (req, res, next) => {
       name,
       email,
       password,
-      role: role._id
+      role: role._id,
+      permissions: role.permissions || [],
+      permissionsSource: 'role'
     });
+
+    // Populate role for token generation
+    await user.populate('role');
 
     const token = generateToken(user);
 
-    res.status(201).json({ user, token });
+    // Return user without password
+    const userResponse = user.toObject();
+    delete userResponse.password;
+
+    res.status(201).json({ 
+      user: userResponse, 
+      token,
+      permissions: user.permissions,
+      permissionsSource: user.permissionsSource
+    });
   } catch (err) {
     console.error('Register Error:', err);
     next(new ApiError(500, err.message));
@@ -78,15 +92,29 @@ exports.resetPassword = async (req, res) => {
 exports.login = async (req, res, next) => {
   const { email, password } = req.body;
   try {
-    const user = await User.findOne({ email }).select('+password');
+    // Find user and populate role information
+    const user = await User.findOne({ email })
+      .select('+password')
+      .populate('role');
 
     if (!user || !(await user.matchPassword(password))) {
       return next(new ApiError(401, 'Invalid email or password'));
     }
 
+    // Generate token with enhanced payload
     const token = generateToken(user);
 
-    res.status(200).json({ user, token });
+    // Return user without password
+    const userResponse = user.toObject();
+    delete userResponse.password;
+
+    res.status(200).json({ 
+      user: userResponse, 
+      token,
+      permissions: user.permissions || [],
+      effectivePermissions: user.permissions?.length > 0 ? user.permissions : (user.role?.permissions || []),
+      permissionsSource: user.permissionsSource || 'role'
+    });
   } catch (err) {
     console.error('Login Error:', err);
     next(new ApiError(500, err.message));
