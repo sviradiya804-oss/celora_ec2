@@ -236,6 +236,7 @@ exports.importDiamondRate = async (req, res, next) => {
     // Clean up any existing records with null diamondRateId to avoid conflicts
     try {
       await DiamondRate.deleteMany({ diamondRateId: null });
+      await DiamondRate.deleteMany({ diamondRateId: { $exists: false } });
       console.log('Cleaned up records with null diamondRateId');
     } catch (cleanupErr) {
       console.warn('Could not clean up null diamondRateId records:', cleanupErr.message);
