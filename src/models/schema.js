@@ -476,11 +476,11 @@ const schemas = {
     Usduty: { type: Number, required: true }, // Price in %
     ShippingCharges: { type: Number, required: true }, // Shipping charges in %
     Packaging: { type: Number, required: true }, // Packaging charges in %
-    silver925 :{type :Number, required:true},
-    Rate10K :{type :Number, required:true},
-    Rate14k :{type :Number, required:true},
-    Rate18k :{type :Number, required:true},
-    Labour925: {type :Number, required:true},
+    silver925 :{type :Number},
+    Rate10K :{type :Number},
+    Rate14k :{type :Number},
+    Rate18k :{type :Number},
+    Labour925: {type :Number},
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     updatedOn: { type: Date },
