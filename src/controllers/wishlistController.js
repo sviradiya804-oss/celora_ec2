@@ -9,8 +9,13 @@ exports.getWishlist = async (req, res, next) => {
     if (!userId) {
       return res.status(401).json({ success: false, message: 'User not authenticated' });
     }
-    const Wishlist = mongoose.models['wishlistModel'] || mongoose.model('wishlistModel', Schema['wishlist'], 'wishlists');
-    const wishlist = await Wishlist.findOne({ user: userId, isDeleted: false }).populate('products');
+  console.log('Fetching wishlist for user:', userId);
+  const Wishlist = mongoose.models['wishlistModel'] || mongoose.model('wishlistModel', Schema['wishlist'], 'wishlists');
+  // Use a tolerant isDeleted check to handle documents created before the field existed
+  const queryObj = { user: userId, isDeleted: { $ne: true } };
+  console.log('Wishlist query:', queryObj);
+  const wishlist = await Wishlist.findOne(queryObj);
+  console.log('Wishlist found:', !!wishlist, wishlist ? { id: wishlist._id, products: wishlist.products.length } : null);
     if (!wishlist) {
       return res.status(200).json({
         data: [],
@@ -51,6 +56,7 @@ exports.addToWishlist = async (req, res, next) => {
         wishlistId: 'WIS' + Date.now(),
         user: userId,
         products: [productId],
+        isDeleted: false,
         createdBy: userId,
         updatedBy: userId,
         createdOn: new Date(),

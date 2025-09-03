@@ -2603,7 +2603,8 @@ const schemas = {
     }
   ],
   createdOn: { type: Date, default: Date.now },
-  updatedOn: { type: Date }
+  updatedOn: { type: Date },
+  isDeleted: { type: Boolean, default: false }
  }
 
 };
