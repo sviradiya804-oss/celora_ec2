@@ -1259,6 +1259,8 @@ const schemas = {
         'Lab Grown Melle Diamond',
         'Jewelry'
       ]
+  ,
+  immutable: true
     },
     password: { type: String, required: true }, // Vendor's password
   adminVendorPassword: { type: String, required: false }, // Admin-as-vendor password
@@ -1384,7 +1386,7 @@ const schemas = {
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     verifiedAt: { type: Date },
     rejectionReason: { type: String },
-    
+    diamondType: { type: String },
     // Timestamps
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor' },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor' },
