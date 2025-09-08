@@ -122,6 +122,8 @@ app.use('/api/diamondrate', diamondRateRoute);
 app.use('/api/v1/rbac', rbacRoutes);
 const vendorRoutes = require('./routes/vendor.routes');
 app.use('/api/vendor', vendorRoutes);
+const groupPermissionRoutes = require('./routes/groupPermissionRoutes');
+app.use('/api/permissions', groupPermissionRoutes);
 
 app.use('/api', require('./routes/route'));
 

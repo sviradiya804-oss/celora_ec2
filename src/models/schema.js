@@ -49,7 +49,8 @@ const schemas = {
     permissions: [
       {
         resource: { type: String }, // e.g., 'blog', 'product', 'data'
-        actions: [String] // e.g., ['create', 'read', 'update', 'delete']
+        actions: [String], // e.g., ['create', 'read', 'update', 'delete']
+        group: { type: String } // e.g., 'contentmanagement', 'pricemanagement'
       }
     ]
   },

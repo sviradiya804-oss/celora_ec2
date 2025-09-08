@@ -117,6 +117,7 @@ exports.loginVendor = async (req, res) => {
       vendor: {
         id: vendor._id,
         email: vendor.email,
+        vendor_Type: vendor.vendor_Type,
         verificationStatus: vendor.verificationStatus
       }
     });
@@ -445,7 +446,8 @@ exports.importDiamonds = async (req, res) => {
           pdf: normalizedRow.reportlink,
           mine_of_origin: normalizedRow.location,
           vendorPrice: parseFloat(normalizedRow.amount) || parseFloat(normalizedRow.pricect) * parseFloat(normalizedRow.carats) || 0,
-          vendorCurrency: normalizedRow.vendorcurrency || 'USD' // Not in data, default USD
+          vendorCurrency: normalizedRow.vendorcurrency || 'USD', // Not in data, default USD
+          diamondType: req.body.vendor_Type || 'Unknown' // Use vendor type if not specified
         });
       } catch (err) {
         errors.push(`Row ${index + 2}: ${err.message}`);

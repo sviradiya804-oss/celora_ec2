@@ -15,7 +15,10 @@ const roleSchema = new mongoose.Schema({
     actions: [{
       type: String,
       required: true
-    }]
+    }],
+    group: {
+      type: String // Parent group for hierarchical permissions
+    }
   }]
 });
 

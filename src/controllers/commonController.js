@@ -805,6 +805,7 @@ exports.findOne = async (req, res, next) => {
 // Find All or Filtered Documents Handler - MODIFIED FOR PAGINATION
 // Find All or Filtered Documents Handler - MODIFIED FOR PAGINATION
 exports.find = async (req, res, next) => {
+  console.log('Find request query:', req.query);
   let indexName = req.params.indexName;
   const query = Object.keys(req.body).length > 0 ? req.body : req.query;
 
@@ -939,7 +940,16 @@ exports.find = async (req, res, next) => {
       });
 
       if (orConditions.length > 0) {
-        filterQuery.$or = [...(filterQuery.$or || []), ...orConditions];
+        // Fix: Don't override existing $or conditions, merge properly
+        if (filterQuery.$or && filterQuery.$or.length > 0) {
+          filterQuery.$and = [
+            { $or: filterQuery.$or },
+            { $or: orConditions }
+          ];
+          delete filterQuery.$or;
+        } else {
+          filterQuery.$or = orConditions;
+        }
       }
     }
 
