@@ -1116,6 +1116,8 @@ const schemas = {
     specialLabDiscount: { type: Number, default: 0 }, // percentage
     applicableDiscounts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Discount' }]
   },
+   favourite :{ type : Boolean, default : false },
+   Bestseller: { type : Boolean, default : false },
   
   // Images - Comprehensive image support (PNG, JPEG, GIF, etc.)
   images: {
