@@ -1117,7 +1117,7 @@ const schemas = {
     applicableDiscounts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Discount' }]
   },
    favourite :{ type : Boolean, default : false },
-   Bestseller: { type : Boolean, default : false },
+   bestseller: { type : Boolean, default : false },
   
   // Images - Comprehensive image support (PNG, JPEG, GIF, etc.)
   images: {
