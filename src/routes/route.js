@@ -5,18 +5,36 @@ const { protect: authenticate } = require('../middlewares/authMiddleware.js');
 const commonController = require('../controllers/commonController.js');
 const { checkIndex } = require('../middlewares/checkIndex.js');
 const { checkPermission } = require('../middlewares/permissionMiddleware.js');
+const { isPublicResource } = require('../config/permissionGroups');
 const userController = require('../controllers/authController.js')
+
 // Configure multer for in-memory file storage
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
+// Custom middleware for public read access
+const publicOrAuthenticatedRead = async (req, res, next) => {
+  const resource = req.params.indexName?.toLowerCase();
+  
+  // Check if this is a public resource that guests can read
+  if (isPublicResource(resource, 'read')) {
+    console.log(`[PublicRoute] Allowing guest access to: ${req.method} ${req.path}`);
+    return next();
+  }
+  
+  // Not a public resource, require authentication and permission
+  return authenticate(req, res, () => {
+    return checkPermission('read')(req, res, next);
+  });
+};
+
 // Middleware to check for the indexName in the URL
 router.use('/:indexName', checkIndex);
 
-// Public access routes for finding data
-router.get('/:indexName/:id', commonController.findOne);
-router.post('/:indexName/search', commonController.find); 
-router.get('/:indexName', commonController.find);
+// Access routes for finding data - allow public access for guest-accessible resources
+router.get('/:indexName/:id', publicOrAuthenticatedRead, commonController.findOne);
+router.post('/:indexName/search', publicOrAuthenticatedRead, commonController.find);
+router.get('/:indexName', publicOrAuthenticatedRead, commonController.find);
 
 // Protected routes for creating and updating data
 // The 'upload.array('images', 10)' middleware will parse multiple files.

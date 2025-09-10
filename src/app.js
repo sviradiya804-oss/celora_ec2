@@ -34,6 +34,8 @@ const logRoutes = require('./routes/adminLogRoutes');
 const testEmailRoutes = require('./routes/testEmailRoutes');
 const diamondRateRoute = require('./routes/diamondrateimportRoute');
 const rbacRoutes = require('./routes/rbacRoutes');
+const roleManagementRoutes = require('./routes/roleManagementRoutes');
+const userPermissionRoutes = require('./routes/userPermissionRoutes');
 
 const swaggerDocument = YAML.parse(fs.readFileSync(swaggerPath, 'utf8'));
 const client = require('prom-client');
@@ -124,6 +126,8 @@ const vendorRoutes = require('./routes/vendor.routes');
 app.use('/api/vendor', vendorRoutes);
 const groupPermissionRoutes = require('./routes/groupPermissionRoutes');
 app.use('/api/permissions', groupPermissionRoutes);
+app.use('/api/role-management', roleManagementRoutes);
+app.use('/api/user-permissions', userPermissionRoutes);
 
 app.use('/api', require('./routes/route'));
 
