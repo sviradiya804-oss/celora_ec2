@@ -1628,7 +1628,7 @@ const schemas = {
     ], // Reference to the product category ex: 'Engagement Rings', 'Wedding Rings'..
     selectedProducts: [
       {
-        selectedProductIds : { type: mongoose.Schema.Types.ObjectId, ref: 'Product'},
+        selectedProductIds : { type: mongoose.Schema.Types.ObjectId, ref: 'jewelry'},
        
       }
     ],
