@@ -109,11 +109,15 @@ exports.login = async (req, res, next) => {
     delete userResponse.password;
 
     res.status(200).json({ 
-      user: userResponse, 
-      token,
-      permissions: user.permissions || [],
-      effectivePermissions: user.permissions?.length > 0 ? user.permissions : (user.role?.permissions || []),
-      permissionsSource: user.permissionsSource || 'role'
+      success: true,
+      message: 'Login successful',
+      data: {
+        user: userResponse, 
+        token,
+        permissions: user.permissions || [],
+        effectivePermissions: user.permissions?.length > 0 ? user.permissions : (user.role?.permissions || []),
+        permissionsSource: user.permissionsSource || 'role'
+      }
     });
   } catch (err) {
     console.error('Login Error:', err);
