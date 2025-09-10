@@ -15,6 +15,10 @@ const {
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
 
+// Coupon model (used when assigning coupon to retailer)
+const Coupon =
+  mongoose.models.Coupon || mongoose.model('Coupon', require('../models/Coupon').schema);
+
 // Insert Handler
 exports.insert = async (req, res, next) => {
   const indexName = req.params.indexName;
@@ -318,14 +322,14 @@ exports.update = async (req, res, next) => {
     }
     // Inside your existing update controller logic
     if (indexName === 'retailer') {
-      const { status, couponId } = req.body;
+      const { status, couponId , selectedCoupon } = req.body;
 
       const Model =
         mongoose.models['retailerModel'] ||
         mongoose.model('retailerModel', Schema['retailer'], 'retailers');
 
       const retailer = await Model.findOne({
-        $or: [{ retailerId: req.params.id }, { referenceId: req.params.id }]
+        $or: [{ retailerId: req.params.id }, { _id: req.params.id }]
       });
       try {
         if (!retailer) return res.status(404).json({ message: 'Retailer not found' });
@@ -342,21 +346,43 @@ exports.update = async (req, res, next) => {
         }
 
         // Assign coupon if provided
-        if (couponId) {
-          const coupon = await Coupon.findById(couponId);
+        if (couponId || selectedCoupon) {
+          const coupon = await Coupon.findById(couponId || selectedCoupon);
           if (!coupon) return res.status(404).json({ message: 'Coupon not found' });
 
           retailer.selectedCoupon = coupon._id;
 
+          // Populate couponDetails on retailer using common coupon fields with safe fallbacks
+          retailer.couponDetails = {
+            couponCode: coupon.couponCode || coupon.code || coupon.name || '',
+            discountType:
+              coupon.discountType || coupon.type || coupon.discount_type || undefined,
+            discountValue:
+              coupon.discountValue ?? coupon.value ?? coupon.amount ?? undefined,
+            minimumAmount:
+              coupon.minimumAmount ?? coupon.minAmount ?? coupon.minPurchase ?? undefined,
+            validFrom: coupon.validFrom || coupon.startDate || coupon.startsAt || undefined,
+            validTo: coupon.validTo || coupon.endDate || coupon.expiresAt || undefined,
+            isActive:
+              typeof coupon.isActive === 'boolean'
+                ? coupon.isActive
+                : coupon.active ?? true
+          };
+
           await sendRetailerCouponEmail(retailer.Comapnyemail, retailer.Firstname, coupon);
         }
 
-        await retailer.save();
+        const updatedRetailer = await retailer.save();
 
-        return res.json({ message: 'Retailer updated successfully.' });
+        return res.status(200).json({
+          success: true,
+          message: 'Retailer updated successfully.',
+          data: updatedRetailer,
+          responseTimestamp: new Date().toISOString()
+        });
       } catch (err) {
         console.error('Error updating retailer:', err);
-        return res.status(500).json({ error: 'Internal server error' });
+        return res.status(500).json({ success: false, error: 'Internal server error' });
       }
     }
 
