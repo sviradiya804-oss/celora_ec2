@@ -50,7 +50,14 @@ exports.protect = async (req, res, next) => {
     // No token and not public
     return res.status(401).json({ message: 'Not authorized' });
   } catch (err) {
-    console.error('[Auth Error]', err);
+    // Surface concise jwt verification info for debugging without logging secrets
+    try {
+      const tokenLen = (typeof token === 'string') ? token.length : 0;
+      console.error('[Auth Error]', { name: err.name, message: err.message, tokenLen });
+    } catch (e) {
+      console.error('[Auth Error] (failed to log details)', e);
+    }
+
     return res.status(401).json({ message: 'Token failed or unauthorized' });
   }
 };

@@ -10,11 +10,13 @@ const PAGE_GROUPS = {
   'ordermanagement': ['order', 'ordertracking', 'orderhistory', 'orderupdate', 'orderstatus'],
   
   // Diamonds Group
-  'diamonds': ['diamond', 'helddiamond', 'shape', 'diamondimport', 'diamondexport'],
+  'diamonds': ['diamond', 'helddiamond', 'shape', 'diamondimport', 'diamondexport','diamondmarkup','shapegemstoneDR','shapegemstoneLC','helddiamond'],
   
   // Price Management Group
   'pricemanagement': ['exchangerate', 'metalPrice', 'otherPrice', 'labourcost', 'diamondmarkup', 'diamondrate'],
-  
+  "jewelary-style" : ['braceletsubtypelist','occasion','relation','engagementsubtypelist','weddingbandssubtypelist','pendentsubtypelist','earringssubtypelist','braceletsubtypelist'],
+
+  "highlightproducts": ['highlight-engagement-products','highlight-earrings-products','highlight-pendant-products','highlight-bracelet-products','highlight-weddingbands-products'],
   // Jewelry Group
   'jewelry': ['jewelry', 'jewelrystyle', 'addjewelry', 'productcategory', 'productsubcategory', 'collection'],
   
@@ -22,8 +24,9 @@ const PAGE_GROUPS = {
   'productmanagement': ['category', 'subcategory', 'highlightproducts', 'inventory', 'product'],
   
   // Vendor Management Group
-  'vendormanagement': ['vendor', 'kyc', 'vendorverification', 'vendordocument'],
-  
+  'vendormanagement': ['vendor', 'kyc', 'vendorverification', 'vendordocument','admin'],
+
+  "peoduct" : ['product','productSubCategory','productCategory','',''],
   // Content Management Group
   'contentmanagement': ['faq', 'inquiry', 'banner', 'blog', 'addblog', 'bloglist', 'contactus'],
   
@@ -31,7 +34,7 @@ const PAGE_GROUPS = {
   'usermanagement': ['user', 'retailer', 'subscribers', 'userlist', 'role', 'permission', 'auth'],
   
   // Marketing Group
-  'marketing': ['coupon', 'fulldiscount', 'topheaderintro', 'intropropup', 'promotionalstripe', 'discount'],
+  'marketing': ['coupon', 'fulldiscount', 'topheaderintro', 'intropropup', 'promotionalstripe', 'discount','introPopup','promotionalStrip','flatdiscount','newsletter','socialpost'],
   
   // Configuration Group
   'configuration': ['caratsize', 'packaging', 'socialposts', 'virtualappointments', 'relation', 'occasion'],
@@ -39,11 +42,17 @@ const PAGE_GROUPS = {
   // Wishlist Group
   'wishlist': ['wishlist'],
 
+  "master-setting" : ["carat-size"],
+
   // Cart Group  
   'cart': ['cart'],
 
   // Payment Group
-  'payment': ['payment', 'stripe', 'checkout']
+  'payment': ['payment', 'stripe', 'checkout'],
+
+  "user" : ["user"],
+  "packaging" : ["packaging"],
+  "virtualappointment" : ["virtualappointment"] 
 };
 
 // Reverse mapping: API/Resource -> Group

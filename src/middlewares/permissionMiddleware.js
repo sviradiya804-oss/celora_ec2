@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const ErrorResponse = require('../utils/errorResponse');
 const User = require('../models/User');
 const Role = require('../models/Role');
+const { getGroupForResource } = require('../config/permissionGroups');
 
 const checkRolePermission = (...roles) => {
   const normalized = roles.map((r) => String(r).toUpperCase());
@@ -82,10 +83,24 @@ const checkPermission = (action) => {
       apply(rolePerms);
       apply(userPerms); // user permissions additive (overrides could be implemented later)
 
-      const actionsForResource = permissionMap.get(resource) || new Set();
+      // Check direct resource permission first
+      let actionsForResource = permissionMap.get(resource) || new Set();
+      
+      // If no direct permission, check group permission
       if (!actionsForResource.has(action)) {
+        const group = getGroupForResource(resource);
+        if (group) {
+          actionsForResource = permissionMap.get(group) || new Set();
+          console.log(`[Permission] Checking group '${group}' for resource '${resource}', actions: ${Array.from(actionsForResource)}`);
+        }
+      }
+      
+      if (!actionsForResource.has(action)) {
+        console.log(`[Permission] Access denied - Resource: ${resource}, Group: ${getGroupForResource(resource)}, Action: ${action}, Available: ${Array.from(actionsForResource)}`);
         return res.status(403).json({ message: "Forbidden: You don't have permission." });
       }
+      
+      console.log(`[Permission] Access granted - Resource: ${resource}, Action: ${action}`);
 
       return next();
     } catch (err) {
