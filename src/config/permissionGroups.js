@@ -57,7 +57,7 @@ Object.keys(PAGE_GROUPS).forEach(group => {
 // Public resources that GUEST users should have READ access to
 const GUEST_PUBLIC_RESOURCES = [
   'jewelry', 'product', 'category', 'subcategory', 'collection', 'blog', 
-  'faq', 'banner', 'diamond', 'shape', 'metalprice', 'exchangerate',
+  'faq', 'banner', 'diamond', 'shape', 'metalprice',  'otherprice',
   'highlightproducts', 'relation', 'occasion'
 ];
 
@@ -68,7 +68,9 @@ const getGroupForResource = (resource) => {
 
 // Check if resource is public for GUEST users
 const isPublicResource = (resource, action = 'read') => {
-  return GUEST_PUBLIC_RESOURCES.includes(resource) && action === 'read';
+  if (action !== 'read') return false;
+  const normalizedResource = (resource || '').toLowerCase();
+  return GUEST_PUBLIC_RESOURCES.includes(normalizedResource);
 };
 
 // Get all resources in a group

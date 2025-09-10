@@ -16,9 +16,9 @@ const upload = multer({ storage: storage });
 const publicOrAuthenticatedRead = async (req, res, next) => {
   const resource = req.params.indexName?.toLowerCase();
   
-  // Check if this is a public resource that guests can read
+  // Check if this is a public resource that anyone can read
   if (isPublicResource(resource, 'read')) {
-    console.log(`[PublicRoute] Allowing guest access to: ${req.method} ${req.path}`);
+    console.log(`[PublicRoute] Allowing public access to: ${req.method} ${req.path} (resource: ${resource})`);
     return next();
   }
   
