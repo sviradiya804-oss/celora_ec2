@@ -334,18 +334,22 @@ exports.update = async (req, res, next) => {
       try {
         if (!retailer) return res.status(404).json({ message: 'Retailer not found' });
 
-        // Update status if provided
+        // Track whether we should send emails after successful save
+        let shouldSendVerification = false;
+        let couponToSend = null;
+
+        // Update status if provided (do not send email here)
         if (status) {
           retailer.status = status;
           retailer.updatedOn = new Date();
           retailer.updatedBy = req.user?._id;
 
           if (status === 'Allowed') {
-            await sendRetailerVerificationEmail(retailer.Comapnyemail, retailer.Firstname);
+            shouldSendVerification = true;
           }
         }
 
-        // Assign coupon if provided
+        // Assign coupon if provided (do not send email here)
         if (couponId || selectedCoupon) {
           const coupon = await Coupon.findById(couponId || selectedCoupon);
           if (!coupon) return res.status(404).json({ message: 'Coupon not found' });
@@ -369,17 +373,31 @@ exports.update = async (req, res, next) => {
                 : coupon.active ?? true
           };
 
-          await sendRetailerCouponEmail(retailer.Comapnyemail, retailer.Firstname, coupon);
+          couponToSend = coupon;
         }
 
         const updatedRetailer = await retailer.save();
 
-        return res.status(200).json({
+        // Respond immediately with success regardless of later email errors
+        res.status(200).json({
           success: true,
           message: 'Retailer updated successfully.',
           data: updatedRetailer,
           responseTimestamp: new Date().toISOString()
         });
+
+        // Send emails in background; log errors but do not change response
+        if (shouldSendVerification) {
+          sendRetailerVerificationEmail(updatedRetailer.Comapnyemail, updatedRetailer.Firstname)
+            .then(() => console.log('Retailer verification email sent'))
+            .catch((err) => console.error('Failed to send verification email:', err.message || err));
+        }
+
+        if (couponToSend) {
+          sendRetailerCouponEmail(updatedRetailer.Comapnyemail, updatedRetailer.Firstname, couponToSend)
+            .then(() => console.log('Retailer coupon email sent'))
+            .catch((err) => console.error('Failed to send coupon email:', err.message || err));
+        }
       } catch (err) {
         console.error('Error updating retailer:', err);
         return res.status(500).json({ success: false, error: 'Internal server error' });
