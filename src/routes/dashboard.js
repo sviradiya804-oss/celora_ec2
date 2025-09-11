@@ -3,6 +3,8 @@ const router = express.Router();
 const mongoose = require("mongoose");
 const Schema = require('../models/schema.js');
 const { getAnalyticsData } = require("../utils/googleAnalytics");
+const { authenticate } = require('../middlewares/authMiddleware');
+const { checkPermissionWithGroups } = require('../middlewares/groupPermissionMiddleware');
 
 // Create models using the correct schema system
 const Order = mongoose.models.orderModel || mongoose.model('orderModel', Schema.order, 'orders');
@@ -15,8 +17,24 @@ function parseDate(dateStr, fallback) {
   return isNaN(date.getTime()) ? fallback : date;
 }
 
-router.get("/", async (req, res) => {
+// Custom middleware to check dashboard permission
+const checkDashboardPermission = (action) => {
+  return async (req, res, next) => {
+    // Temporarily set indexName for permission check
+    req.params.indexName = 'dashboard';
+    return checkPermissionWithGroups(action)(req, res, next);
+  };
+};
+
+router.get("/", authenticate, checkDashboardPermission('read'), async (req, res) => {
   try {
+    // Prevent caching of sensitive authenticated responses
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    
     const from = parseDate(req.query.from, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
     const to = parseDate(req.query.to, new Date());
 

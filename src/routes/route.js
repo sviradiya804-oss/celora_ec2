@@ -4,7 +4,7 @@ const multer = require('multer');
 const { protect: authenticate } = require('../middlewares/authMiddleware.js');
 const commonController = require('../controllers/commonController.js');
 const { checkIndex } = require('../middlewares/checkIndex.js');
-const { checkPermission } = require('../middlewares/permissionMiddleware.js');
+const { checkPermissionWithGroups } = require('../middlewares/groupPermissionMiddleware.js');
 const { isPublicResource } = require('../config/permissionGroups');
 const userController = require('../controllers/authController.js')
 
@@ -24,7 +24,7 @@ const publicOrAuthenticatedRead = async (req, res, next) => {
   
   // Not a public resource, require authentication and permission
   return authenticate(req, res, () => {
-    return checkPermission('read')(req, res, next);
+    return checkPermissionWithGroups('read')(req, res, next);
   });
 };
 
@@ -42,7 +42,7 @@ router.get('/:indexName', publicOrAuthenticatedRead, commonController.find);
 router.post(
   '/:indexName', 
   authenticate, 
-  checkPermission('create'), 
+  checkPermissionWithGroups('create'), 
   upload.any(), // Use multer middleware for multiple files,
   (req, res, next) => {
     // If the index is 'users', use the special controller.
@@ -58,11 +58,11 @@ router.post(
 router.put(
   '/:indexName/:id', 
   authenticate, 
-  checkPermission('update'), 
+  checkPermissionWithGroups('update'), 
   upload.any(), // Use multer middleware for multiple files
   commonController.update
 );
-router.delete('/:indexName/:id',authenticate, checkPermission('delete'), 
+router.delete('/:indexName/:id',authenticate, checkPermissionWithGroups('delete'), 
 (req, res, next) => {
     // If the index is 'users', use the special controller.
     // Otherwise, use the common one.

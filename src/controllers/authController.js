@@ -101,8 +101,56 @@ exports.login = async (req, res, next) => {
       return next(new ApiError(401, 'Invalid email or password'));
     }
 
-    // Generate token with enhanced payload
-    const token = generateToken(user);
+    // Calculate effective permissions by combining role and individual permissions
+    const rolePermissions = user.role?.permissions || [];
+    const individualPermissions = user.permissions || [];
+    
+    // Create a map to merge permissions by resource
+    const permissionMap = new Map();
+    
+    // Add role permissions first
+    rolePermissions.forEach(perm => {
+      permissionMap.set(perm.resource, {
+        resource: perm.resource,
+        actions: [...perm.actions],
+        _id: perm._id,
+        source: 'role'
+      });
+    });
+    
+    // Add/merge individual permissions (they override role permissions for same resource)
+    individualPermissions.forEach(perm => {
+      if (permissionMap.has(perm.resource)) {
+        // Merge actions, removing duplicates
+        const existing = permissionMap.get(perm.resource);
+        const combinedActions = [...new Set([...existing.actions, ...perm.actions])];
+        permissionMap.set(perm.resource, {
+          resource: perm.resource,
+          actions: combinedActions,
+          _id: perm._id,
+          source: 'combined'
+        });
+      } else {
+        permissionMap.set(perm.resource, {
+          resource: perm.resource,
+          actions: [...perm.actions],
+          _id: perm._id,
+          source: 'individual'
+        });
+      }
+    });
+    
+    const effectivePermissions = Array.from(permissionMap.values());
+    
+    // Create a user object with effective permissions for token generation
+    const userForToken = {
+      ...user.toObject(),
+      permissions: effectivePermissions,
+      permissionsSource: individualPermissions.length > 0 ? 'combined' : 'role'
+    };
+
+    // Generate token with effective permissions
+    const token = generateToken(userForToken);
 
     // Return user without password
     const userResponse = user.toObject();
@@ -115,8 +163,8 @@ exports.login = async (req, res, next) => {
         user: userResponse, 
         token,
         permissions: user.permissions || [],
-        effectivePermissions: user.permissions?.length > 0 ? user.permissions : (user.role?.permissions || []),
-        permissionsSource: user.permissionsSource || 'role'
+        effectivePermissions: effectivePermissions,
+        permissionsSource: userForToken.permissionsSource
       }
     });
   } catch (err) {

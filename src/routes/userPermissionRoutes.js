@@ -330,6 +330,73 @@ router.patch('/users/:userId/permissions/:resource', protect, requireAdmin, asyn
 });
 
 /**
+ * @route   PATCH /api/user-permissions/users/:userId/permissions
+ * @desc    Update specific individual permission actions for a user (resource from body)
+ * @access  Admin only
+ */
+router.patch('/users/:userId/permissions', protect, requireAdmin, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { resource, actions } = req.body;
+
+    if (!resource) {
+      return res.status(400).json({
+        success: false,
+        message: 'Resource is required in request body'
+      });
+    }
+
+    if (!actions || !Array.isArray(actions)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Actions array is required'
+      });
+    }
+
+    let user = await getUserByIdOrEmail(userId);
+    if (user) user = await User.findById(user._id).populate('role', 'name permissions');
+    if (!user) {
+      console.warn(`User not found for identifier: ${userId}`);
+      return res.status(404).json({
+        success: false,
+        message: `User not found for identifier: ${userId}`
+      });
+    }
+
+    // Find and update the specific permission
+    const permissionIndex = user.permissions.findIndex(perm => perm.resource === resource);
+
+    if (permissionIndex === -1) {
+      return res.status(404).json({
+        success: false,
+        message: `Individual permission for resource "${resource}" not found`
+      });
+    }
+
+    user.permissions[permissionIndex].actions = actions;
+    await user.save();
+
+    res.json({
+      success: true,
+      message: `Individual permission "${resource}" updated for user ${user.name}`,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        individualPermissions: user.permissions
+      }
+    });
+  } catch (error) {
+    console.error('Error updating user permission:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error while updating permission'
+    });
+  }
+});
+
+/**
  * @route   DELETE /api/user-permissions/users/:userId/permissions/:resource
  * @desc    Remove specific individual permission from a user
  * @access  Admin only

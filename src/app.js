@@ -72,6 +72,19 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
   credentials: true
 }));
+
+// Prevent caching of authenticated API responses
+app.use('/api', (req, res, next) => {
+  if (req.headers.authorization) {
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+  }
+  next();
+});
+
 app.use(morgan('dev'));
 
 const limiter = rateLimit({

@@ -9,50 +9,110 @@ const PAGE_GROUPS = {
   // Order Management Group  
   'ordermanagement': ['order', 'ordertracking', 'orderhistory', 'orderupdate', 'orderstatus'],
   
+  // Shape Group
+  'shape': ['shape'],
+  
   // Diamonds Group
-  'diamonds': ['diamond', 'helddiamond', 'shape', 'diamondimport', 'diamondexport','diamondmarkup','shapegemstoneDR','shapegemstoneLC','helddiamond'],
+  'diamonds': ['diamond', 'helddiamond', 'shape', 'diamondimport', 'diamondexport', 'helddiamond'],
+  
+  // Held Diamonds Group
+  'helddiamonds': ['helddiamond'],
   
   // Price Management Group
-  'pricemanagement': ['exchangerate', 'metalPrice', 'otherPrice', 'labourcost', 'diamondmarkup', 'diamondrate'],
-  "jewelary-style" : ['braceletsubtypelist','occasion','relation','engagementsubtypelist','weddingbandssubtypelist','pendentsubtypelist','earringssubtypelist','braceletsubtypelist'],
+  'pricemanagement': ['shape','exchangerate', 'metalPrice', 'otherPrice', 'labourcost', 'diamondmarkup', 'diamondrate', 'shapegemstoneDR', 'shapegemstoneLC'],
+  
+  // Jewelry Style Group
+  'jewelrystyle': ['braceletsubtypelist','occasion','relation','engagementsubtypelist','weddingbandssubtypelist','pendentsubtypelist','earringssubtypelist','braceletsubtypelist'],
 
-  "highlightproducts": ['highlight-engagement-products','highlight-earrings-products','highlight-pendant-products','highlight-bracelet-products','highlight-weddingbands-products'],
-  // Jewelry Group
-  'jewelry': ['jewelry', 'jewelrystyle', 'addjewelry', 'productcategory', 'productsubcategory', 'collection'],
+  // Add Jewelry Group
+  'addjewelry': ['addjewelry', 'productcategory', 'productsubcategory', 'collection'],
   
-  // Product Management Group
-  'productmanagement': ['category', 'subcategory', 'highlightproducts', 'inventory', 'product'],
+  // Jeweleries Group
+  'jeweleries': ['jewelry', 'jewelrystyle'],
   
-  // Vendor Management Group
-  'vendormanagement': ['vendor', 'kyc', 'vendorverification', 'vendordocument','admin'],
-
-  "peoduct" : ['product','productSubCategory','productCategory','',''],
-  // Content Management Group
-  'contentmanagement': ['faq', 'inquiry', 'banner', 'blog', 'addblog', 'bloglist', 'contactus'],
+  // Highlight Products Group
+  'highlightproducts': ['highlight-engagement-products','highlight-earrings-products','highlight-pendant-products','highlight-bracelet-products','highlight-weddingbands-products'],
   
-  // User Management Group
-  'usermanagement': ['user', 'retailer', 'subscribers', 'userlist', 'role', 'permission', 'auth'],
+  // Vendors Group
+  'vendors': ['vendor', 'vendorverification', 'vendordocument','admin'],
   
-  // Marketing Group
-  'marketing': ['coupon', 'fulldiscount', 'topheaderintro', 'intropropup', 'promotionalstripe', 'discount','introPopup','promotionalStrip','flatdiscount','newsletter','socialpost'],
+  // KYC Group
+  'kyc': ['kyc'],
   
-  // Configuration Group
-  'configuration': ['caratsize', 'packaging', 'socialposts', 'virtualappointments', 'relation', 'occasion'],
+  // Category Group
+  'category': ['category', 'productcategory'],
+  
+  // Subcategory Group
+  'subcategory': ['subcategory', 'productsubcategory', 'inventory', 'product'],
+  
+  // FAQs Group
+  'faqs': ['faq'],
+  
+  // Inquiry Group
+  'inquiry': ['inquiry'],
+  
+  // Add Banners Group
+  'addbanners': ['banner'],
+  
+  // Retailer Group
+  'retailer': ['retailer'],
+  
+  // Coupons Group
+  'coupons': ['coupon'],
+  
+  // Full Discount Group
+  'full-discount': ['fulldiscount', 'discount', 'flatdiscount'],
+  
+  // Top Header Intro Group
+  'top-header-intro': ['topheaderintro'],
+  
+  // Intro Popup Group
+  'intro-popup': ['intropropup', 'introPopup'],
+  
+  // Promotional Stripe Group
+  'promotional-stripe': ['promotionalstripe', 'promotionalStrip'],
+  
+  // Carat Size Group
+  'carat-size': ['caratsize', 'carat-size'],
+  
+  // Subscribers Group
+  'subscribers': ['subscribers', 'newsletter'],
+  
+  // User List Group
+  'user-list': ['userlist'],
+  
+  // Packaging Group
+  'packaging': ['packaging'],
+  
+  // Social Post Group
+  'socialpost': ['socialposts', 'socialpost'],
+  
+  // Virtual Appointment Group
+  'virtual-appointment': ['virtualappointments', 'virtualappointment'],
+  
+  // Add Blog Group
+  'add-blog': ['addblog'],
+  
+  // Blog List Group
+  'blog-list': ['blog', 'bloglist'],
+  
+  // Users Group
+  'users': ['user', 'auth'],
+  
+  // Role & Permissions Group
+  'role&permission': ['role', 'permission'],
 
   // Wishlist Group
   'wishlist': ['wishlist'],
-
-  "master-setting" : ["carat-size"],
 
   // Cart Group  
   'cart': ['cart'],
 
   // Payment Group
   'payment': ['payment', 'stripe', 'checkout'],
-
-  "user" : ["user"],
-  "packaging" : ["packaging"],
-  "virtualappointment" : ["virtualappointment"] 
+  
+  // Contact Us Group
+  'contactus': ['contactus']
 };
 
 // Reverse mapping: API/Resource -> Group
@@ -66,8 +126,7 @@ Object.keys(PAGE_GROUPS).forEach(group => {
 // Public resources that GUEST users should have READ access to
 const GUEST_PUBLIC_RESOURCES = [
   'jewelry', 'product', 'category', 'subcategory', 'collection', 'blog', 
-  'faq', 'banner', 'diamond', 'shape', 'metalprice',  'otherprice',
-  'highlightproducts', 'relation', 'occasion'
+  'faq', 'banner', 'highlightproducts', 'relation', 'occasion'
 ];
 
 // Get group for a resource
