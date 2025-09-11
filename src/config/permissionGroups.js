@@ -125,8 +125,10 @@ Object.keys(PAGE_GROUPS).forEach(group => {
 
 // Public resources that GUEST users should have READ access to
 const GUEST_PUBLIC_RESOURCES = [
-  'jewelry', 'product', 'category', 'subcategory', 'collection', 'blog', 
-  'faq', 'banner', 'highlightproducts', 'relation', 'occasion'
+    'jewelry', 'product', 'category', 'subcategory', 'collection',
+    'blog', 'blog-list', 'faq', 'banner', 'highlightproducts',
+    'relation', 'occasion', 'topheaderintro', 'introPopup',
+    'promotionalstripe','pricemanagement','socialpost','packaging','carat-size','promotional-stripe','intro-popup','top-header-intro','full-discount','coupons','retailer','addbanners','inquiry','faqs','subcategory','category','jeweleries','addjewelry','shape','diamonds','helddiamonds',
 ];
 
 // Get group for a resource
