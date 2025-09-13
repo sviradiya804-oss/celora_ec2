@@ -970,9 +970,23 @@ exports.find = async (req, res, next) => {
       }
     }
 
-    // Soft delete filter
+    // Handle soft delete filter - only if isDeleted field exists in schema
     if (allowedFields.includes('isDeleted')) {
-      filterQuery.$or = [{ isDeleted: false }, { isDeleted: { $exists: false } }];
+      // If there's an existing $or condition, we need to combine it with isDeleted filter
+      if (filterQuery.$or) {
+        // Save existing $or conditions
+        const existingOrConditions = filterQuery.$or;
+        // Create $and condition combining existing $or with isDeleted filter
+        filterQuery.$and = [
+          { $or: existingOrConditions },
+          { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] }
+        ];
+        // Remove the original $or since it's now part of $and
+        delete filterQuery.$or;
+      } else {
+        // If no existing $or, simply add the isDeleted filter
+        filterQuery.$or = [{ isDeleted: false }, { isDeleted: { $exists: false } }];
+      }
     }
 
     // Date range filter
