@@ -604,10 +604,43 @@ exports.update = async (req, res, next) => {
     const Model =
       mongoose.models[`${indexName}Model`] ||
       mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
+      
+    // Handle role field conversion for user updates
+    console.log('Update Debug - Index Name:', indexName);
+    console.log('Update Debug - Original Data:', data);
+    
+    if (indexName === 'user') {
+      try {
+        // Get the User model
+        const UserModel = mongoose.models.User || mongoose.model('User', Schema['user']);
+        
+        // Convert role to ObjectId if present
+        if (data.role) {
+          data.role = new mongoose.Types.ObjectId(data.role.toString());
+        }
+        
+        // Find and update user directly using UserModel
+        const updatedUser = await UserModel.findByIdAndUpdate(
+          id,
+          { $set: data },
+          { new: true, runValidators: true }
+        );
+        
+        if (!updatedUser) {
+          return next(new ApiError(404, 'User not found'));
+        }
+
+        // Return the updated user directly
+        return res.status(200).json(updatedUser);
+        
+      } catch (err) {
+        return next(new ApiError(400, `Error updating user: ${err.message}`));
+      }
+    }
 
     // 1. Retrieve the existing document to get old image URLs
     const existingDocument = await Model.findOne({
-      $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
+      $or: [{ [`${indexName}Id`]: id },{ _id: new mongoose.Types.ObjectId(id) } ]
     });
 
     if (!existingDocument) {
@@ -748,7 +781,7 @@ exports.update = async (req, res, next) => {
     if (data.$push) updateOps.$push = data.$push;
 
     const updatedData = await Model.findOneAndUpdate(
-      { $or: [{ [`${indexName}Id`]: id }, { referenceId: id }] },
+      { $or: [{ [`${indexName}Id`]: id }, { _id: new mongoose.Types.ObjectId(id) }] },
       updateOps,
       { new: true, runValidators: true }
     );
