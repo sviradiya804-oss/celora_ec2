@@ -4,6 +4,7 @@ const { protect: authenticate } = require('../middlewares/authMiddleware');
 const Role = require('../models/Role');
 const User = require('../models/User');
 const { PAGE_GROUPS, getGroupForResource, getResourcesInGroup } = require('../config/permissionGroups');
+const { deleteRole } = require('../controllers/roleController');
 
 // Middleware to check if user is admin (ADMIN, SUPERADMIN, or MANAGER)
 const requireAdmin = (req, res, next) => {
@@ -24,6 +25,142 @@ const requireAdmin = (req, res, next) => {
 
   next();
 };
+
+// DELETE /api/role-management/roles/:roleId - Delete a role and convert its users to another role
+router.delete('/roles/:roleId', authenticate, requireAdmin, deleteRole);
+
+// PATCH /api/role-management/roles/:roleId - Update role details (name, description)
+router.patch('/roles/:roleId', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const { roleId } = req.params;
+    const { name, description } = req.body;
+
+    // Find the role
+    const role = await Role.findById(roleId);
+    if (!role) {
+      return res.status(404).json({
+        success: false,
+        message: 'Role not found'
+      });
+    }
+
+    // Don't allow modifying protected roles unless you're a SUPERADMIN
+    if (['ADMIN', 'SUPERADMIN', 'USER'].includes(role.name) && req.user.role.name !== 'SUPERADMIN') {
+      return res.status(403).json({
+        success: false,
+        message: 'Protected roles can only be modified by SUPERADMIN'
+      });
+    }
+
+    // Check if new name is not already taken (if name is being changed)
+    if (name && name !== role.name) {
+      const existingRole = await Role.findOne({ name: name.toUpperCase() });
+      if (existingRole) {
+        return res.status(400).json({
+          success: false,
+          message: 'Role name already exists'
+        });
+      }
+      role.name = name.toUpperCase(); // Store role names in uppercase
+    }
+
+    // Update description if provided
+    if (description !== undefined) {
+      role.description = description;
+    }
+
+    await role.save();
+
+    res.json({
+      success: true,
+      message: 'Role updated successfully',
+      data: {
+        roleId: role._id,
+        name: role.name,
+        description: role.description,
+        permissions: role.permissions,
+        updatedAt: role.updatedAt
+      }
+    });
+  } catch (error) {
+    console.error('Error updating role:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update role',
+      error: error.message
+    });
+  }
+});
+
+// PATCH /api/role-management/users/:userId/role - Update user's role
+router.patch('/users/:userId/role', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { roleId } = req.body;
+
+    // Find the user
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    // Find the new role
+    const newRole = await Role.findById(roleId);
+    if (!newRole) {
+      return res.status(404).json({
+        success: false,
+        message: 'Role not found'
+      });
+    }
+
+    // Don't allow changing ADMIN/SUPERADMIN roles unless you're a SUPERADMIN
+    const currentUserRole = req.user.role.name;
+    const currentRole = await Role.findById(user.role);
+    if (
+      (currentRole?.name === 'ADMIN' || currentRole?.name === 'SUPERADMIN') &&
+      currentUserRole !== 'SUPERADMIN'
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only SUPERADMIN can modify ADMIN/SUPERADMIN user roles'
+      });
+    }
+
+    // Update the user's role
+    user.role = roleId;
+    user.permissions = []; // Clear individual permissions when role changes
+    user.permissionsSource = 'role';
+    await user.save();
+
+    // Populate role details for response
+    await user.populate('role');
+
+    res.json({
+      success: true,
+      message: `User role updated successfully to ${newRole.name}`,
+      data: {
+        userId: user._id,
+        name: user.name,
+        email: user.email,
+        role: {
+          id: newRole._id,
+          name: newRole.name
+        },
+        permissions: user.permissions
+      }
+    });
+  } catch (error) {
+    console.error('Error updating user role:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update user role',
+      error: error.message
+    });
+  }
+});
 
 // GET /api/role-management/roles - Get all roles with their permissions
 router.get('/roles', authenticate, requireAdmin, async (req, res) => {
