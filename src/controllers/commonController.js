@@ -639,9 +639,16 @@ exports.update = async (req, res, next) => {
     }
 
     // 1. Retrieve the existing document to get old image URLs
-    const existingDocument = await Model.findOne({
-      $or: [{ [`${indexName}Id`]: id },{ _id: new mongoose.Types.ObjectId(id) } ]
-    });
+    // Allow UUID (string) or ObjectId for schemanameId
+    let orConditions = [
+      { [`${indexName}Id`]: id },
+      { referenceId: id }
+    ];
+    // If id is a valid ObjectId, also match _id
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      orConditions.push({ _id: new mongoose.Types.ObjectId(id) });
+    }
+    const existingDocument = await Model.findOne({ $or: orConditions });
 
     if (!existingDocument) {
       return next(new ApiError(404, 'Document not found for updating.', { id }));
@@ -780,8 +787,10 @@ exports.update = async (req, res, next) => {
     const updateOps = { $set: data };
     if (data.$push) updateOps.$push = data.$push;
 
+
+    // Use same orConditions for update
     const updatedData = await Model.findOneAndUpdate(
-      { $or: [{ [`${indexName}Id`]: id }, { _id: new mongoose.Types.ObjectId(id) }] },
+      { $or: orConditions },
       updateOps,
       { new: true, runValidators: true }
     );
