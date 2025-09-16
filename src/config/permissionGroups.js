@@ -127,11 +127,11 @@ Object.keys(PAGE_GROUPS).forEach(group => {
 const GUEST_PUBLIC_RESOURCES = [
     'jewelry', 'product', 'category', 'subcategory', 'collection',
     'blog', 'blog-list', 'faq', 'banner', 'highlightproducts',
-    'relation', 'occasion', 'topheaderintro', 'introPopup',
+    'relation', 'occasion', 'topheaderintro', 'intropopup',
     'promotionalstripe','pricemanagement','socialpost','packaging','carat-size','promotional-stripe','intro-popup','top-header-intro','full-discount','coupons','retailer','addbanners','inquiry','faqs','subcategory','category','jeweleries','addjewelry','shape','diamonds','helddiamonds',
   'dashboard','ordermanagement','shape','diamonds','helddiamonds','pricemanagement','jewelrystyle',
   'weddingbandssubtypelist','engagementsubtypelist',
-  'productCategory','productcategory','earringssubtypelist','braceletsubtypelist','highlight-engagement-products','metalPrice',
+  'productCategory','productcategory','earringssubtypelist','braceletsubtypelist','highlight-engagement-products','metalprice',
 'addjewelry','jeweleries','highlightproducts','vendors','kyc','category','subcategory','faqs',
 'inquiry','addbanners','retailer','coupons','full-discount','top-header-intro','intro-popup',
 'promotional-stripe','carat-size','subscribers','user-list','packaging','socialpost',
