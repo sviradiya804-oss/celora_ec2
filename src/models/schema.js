@@ -506,6 +506,7 @@ const schemas = {
     type: mongoose.Schema.Types.ObjectId,
     refPath: 'colorModel'
   },
+  colorName : { type : String },
   colorModel: {
     type: String,
     enum: ['shapegemstoneDR', 'shapegemstonelc'], // list all possible referenced collections
