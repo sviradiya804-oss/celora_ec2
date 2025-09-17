@@ -158,8 +158,10 @@ exports.importDiamondRate = async (req, res, next) => {
       });
     }
 
+
     // STEP 6: Process data based on file format
     const entries = [];
+    const skippedRecords = [];
     const headers = Object.keys(rows[0]);
 
     // Detect file structure based on headers and diamond type
@@ -167,16 +169,16 @@ exports.importDiamondRate = async (req, res, next) => {
 
     if (isSimpleFormat) {
       // Handle simple format (Natural: shape, size, weight, cv_rate OR Labgrown: shape, size, weight, gold_14_18k)
-      const simpleEntries = await processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorModel, source || 'default');
+      const simpleEntries = await processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorModel, source || 'default', skippedRecords);
       entries.push(...simpleEntries);
     } else {
       // Handle complex format (multiple color columns)
-      const complexEntries = await processComplexFormat(rows, headers, diamondTypeCode, shapeNameToId, keywordToId, source || 'default');
+      const complexEntries = await processComplexFormat(rows, headers, diamondTypeCode, shapeNameToId, keywordToId, source || 'default', skippedRecords);
       entries.push(...complexEntries);
     }
 
     if (entries.length === 0) {
-      return next(new ApiError(400, 'No valid data found to import.'));
+      return next(new ApiError(400, 'No valid data found to import.', skippedRecords));
     }
     
     console.log(`[DEBUG] Total valid entries to insert: ${entries.length}`);
@@ -265,9 +267,19 @@ exports.importDiamondRate = async (req, res, next) => {
       console.warn('[DEBUG] Could not verify inserted documents:', verifyError.message);
     }
 
+    // Collect error summary for easier diagnosis
+    const errorSummary = skippedRecords.map(rec => ({
+      rowIndex: rec.rowIndex,
+      reason: rec.reason,
+      row: rec.row
+    }));
+
     return res.status(200).json({
       message: 'Diamond rate data imported successfully.',
-      insertedCount: insertedCount
+      insertedCount: insertedCount,
+      skippedCount: skippedRecords.length,
+      totalParsedRows: rows.length,
+      errorSummary: errorSummary
     });
   } catch (err) {
     console.error('Import Error:', err);
@@ -340,13 +352,11 @@ function detectSimpleFormat(headers, diamondTypeCode) {
 }
 
 // Helper function to process simple format - ENHANCED DEBUG VERSION
-async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorModel, source) {
+async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorModel, source, skippedRecords) {
   const entries = [];
-  
   // Create header mapping from first row
   const headers = Object.keys(rows[0]);
   const headerMapping = createHeaderMapping(headers);
-  
   // For simple format, we use default color for Natural/Labgrown
   let defaultColor = null;
   let defaultColorName = null;
@@ -354,7 +364,7 @@ async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorMo
     defaultColor = colorModel.defaultColorDoc;
     defaultColorName = colorModel.defaultColorName;
   }
-
+  let rowIndex = 0;
   for (const row of rows) {
     try {
       // Use case-insensitive header lookup
@@ -363,20 +373,28 @@ async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorMo
       const weight = getRowValue(row, ['weight', 'Weight', 'WEIGHT'], headerMapping);
       const color = getRowValue(row, ['color', 'Color', 'COLOR'], headerMapping);
       const colorName = getRowValue(row, ['colorname', 'color_name', 'ColorName', 'Color_Name', 'COLORNAME', 'COLOR_NAME'], headerMapping);
-      
       // VALIDATION: Check required fields first
-      if (!shape || !size || weight === null || weight === undefined) {
-        console.warn(`Missing required fields - shape: ${shape}, size: ${size}, weight: ${weight}`);
+      if (!shape) {
+        skippedRecords.push({ rowIndex, row, reason: 'Missing required field: shape' });
+        rowIndex++;
         continue;
       }
-      
+      if (!size) {
+        skippedRecords.push({ rowIndex, row, reason: 'Missing required field: size' });
+        rowIndex++;
+        continue;
+      }
+      if (weight === null || weight === undefined) {
+        skippedRecords.push({ rowIndex, row, reason: 'Missing required field: weight' });
+        rowIndex++;
+        continue;
+      }
       const shapeId = shapeNameToId[shape?.trim().toUpperCase()];
-      
       if (!shapeId) {
-        console.warn(`Shape not found: ${shape}`);
+        skippedRecords.push({ rowIndex, row, reason: `Shape not found in DB: ${shape}` });
+        rowIndex++;
         continue;
       }
-
       // Get rate based on diamond type with case-insensitive lookup
       let rate;
       if (diamondTypeCode === 'Natural') {
@@ -391,18 +409,14 @@ async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorMo
           'GOLD_14_18K', 'GOLD14_18K', 'GOLD_1418K', 'GOLD1418K'
         ], headerMapping);
       }
-
-      // VALIDATION: Check if rate exists
       if (rate === null || rate === undefined) {
-        console.warn(`No rate found for row with shape: ${shape}`);
+        skippedRecords.push({ rowIndex, row, reason: 'Missing required field: rate' });
+        rowIndex++;
         continue;
       }
-
       // Handle color selection
       let colorDoc = defaultColor;
       let colorNameFinal = defaultColorName;
-      
-      // If user passes color, validate it
       if (color && colorModel) {
         colorDoc = await colorModel.findOne({ 
           $or: [ 
@@ -411,37 +425,38 @@ async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorMo
           ] 
         });
         if (!colorDoc) {
-          console.warn(`Invalid color selection: ${color}`);
+          skippedRecords.push({ rowIndex, row, reason: `Color not found in DB: ${color}` });
+          rowIndex++;
           continue;
         }
         colorNameFinal = colorDoc.name + ' (' + colorDoc.shapeCode + ')';
       }
-      
-      // If user passes colorName, validate it
       if (colorName && colorDoc) {
         if (colorDoc.name && colorDoc.name.trim().toLowerCase() !== colorName.trim().toLowerCase()) {
-          console.warn(`Invalid colorName selection: ${colorName}`);
+          skippedRecords.push({ rowIndex, row, reason: `Color name mismatch: ${colorName}` });
+          rowIndex++;
           continue;
         }
         colorNameFinal = colorName;
       }
-
       // VALIDATION: Validate numeric fields - Allow -1 for weight and 0 for rate
       const weightNum = parseFloat(weight);
       const rateNum = parseFloat(rate);
-
-      if (isNaN(weightNum) || isNaN(rateNum)) {
-        console.warn(`Invalid weight or rate for row: weight=${weight}(${weightNum}), rate=${rate}(${rateNum})`);
+      if (isNaN(weightNum)) {
+        skippedRecords.push({ rowIndex, row, reason: `Invalid value for weight: ${weight}` });
+        rowIndex++;
         continue;
       }
-
-      // Allow -1 for weight (placeholder value) and 0 for rate
+      if (isNaN(rateNum)) {
+        skippedRecords.push({ rowIndex, row, reason: `Invalid value for rate: ${rate}` });
+        rowIndex++;
+        continue;
+      }
       if (weightNum === 0 && rateNum === 0) {
-        console.warn(`Both weight and rate are zero, skipping row: weight=${weight}, rate=${rate}`);
+        skippedRecords.push({ rowIndex, row, reason: 'Both weight and rate are zero' });
+        rowIndex++;
         continue;
       }
-
-      // VALIDATION: Ensure colorModel is set
       let finalColorModel;
       if (diamondTypeCode === 'Natural') {
         finalColorModel = 'shapegemstoneDR';
@@ -450,18 +465,16 @@ async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorMo
       } else {
         finalColorModel = source;
       }
-
       if (!finalColorModel || !['shapegemstoneDR', 'shapegemstonelc'].includes(finalColorModel)) {
-        console.warn(`Invalid colorModel: ${finalColorModel}`);
+        skippedRecords.push({ rowIndex, row, reason: `Invalid colorModel: ${finalColorModel}` });
+        rowIndex++;
         continue;
       }
-
-      // VALIDATION: Ensure all required fields are present
       if (!diamondTypeCode || !colorDoc || !colorDoc._id) {
-        console.warn(`Missing required data - diamondType: ${diamondTypeCode}, colorDoc: ${colorDoc}`);
+        skippedRecords.push({ rowIndex, row, reason: 'Missing required color or diamondType' });
+        rowIndex++;
         continue;
       }
-
       // CREATE ENTRY - Match your exact schema field names
       const entry = {
         Shapename: new mongoose.Types.ObjectId(shapeId.toString()), // Note: Capital S in Shapename
@@ -472,42 +485,47 @@ async function processSimpleFormat(rows, diamondTypeCode, shapeNameToId, colorMo
         diamondType: diamondTypeCode,
         color: new mongoose.Types.ObjectId(colorDoc._id.toString()),
         colorName: colorNameFinal || colorDoc.name,
-        // Add default values for any other required fields
         createdOn: new Date(),
         isDeleted: false
       };
-
-      // FINAL VALIDATION: Double-check all required fields
-      if (entry.Shapename && entry.weight && entry.size && entry.Price && entry.colorModel && entry.diamondType && entry.color) {
-        entries.push(entry);
-      } else {
-        console.warn('[DEBUG] Entry validation failed:', entry);
+      // FINAL VALIDATION: Try schema validation and collect error if fails
+      try {
+        const testEntry = new mongoose.models.DiamondRate(entry);
+        const validationError = testEntry.validateSync();
+        if (validationError) {
+          skippedRecords.push({
+            rowIndex,
+            row,
+            reason: Object.keys(validationError.errors).map(field => `${field}: ${validationError.errors[field].message}`).join(', ')
+          });
+        } else {
+          entries.push(entry);
+        }
+      } catch (err) {
+        skippedRecords.push({ rowIndex, row, reason: `Schema error: ${err.message}` });
       }
-
+      rowIndex++;
     } catch (rowError) {
-      console.error(`Error processing row:`, rowError);
+      skippedRecords.push({ rowIndex, row, reason: `Error processing row: ${rowError.message}` });
+      rowIndex++;
       continue;
     }
   }
-  
   console.log(`[DEBUG] processSimpleFormat created ${entries.length} valid entries`);
   return entries;
 }
 
 // Helper function to process complex format - ENHANCED DEBUG VERSION
-async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToId, keywordToId, source) {
+async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToId, keywordToId, source, skippedRecords) {
   const entries = [];
-  
   // Create header mapping for case-insensitive access
   const headerMapping = createHeaderMapping(headers);
-  
   // Parse headers to extract color information with case-insensitive matching
   const colorData = {};
   headers.forEach(header => {
     // Handle different separator patterns: underscore, space, dash, etc.
     const separators = ['_', '-', ' ', '.'];
     let parts = null;
-    
     for (const sep of separators) {
       const tempParts = header.split(sep);
       if (tempParts.length === 2) {
@@ -515,16 +533,26 @@ async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToI
         break;
       }
     }
-    
     if (parts && parts.length === 2) {
       const color = parts[0].trim().toUpperCase();
       const type = parts[1].trim().toLowerCase();
-      
       if (!colorData[color]) {
         colorData[color] = {};
       }
       colorData[color][type] = header; // Store original header name
     }
+  });
+  let rowIndex = 0;
+  // Debug: Print all expected color codes and their mapped like_keyword values
+  console.log('[DEBUG] Expected color codes and like_keyword values:');
+  Object.keys(COLOR_CODE_MAP).forEach(key => {
+    console.log(`  ${key} => ${COLOR_CODE_MAP[key]}`);
+  });
+
+  // Debug: Print all available like_keyword values from DB
+  console.log('[DEBUG] Available like_keyword values in DB:');
+  Object.keys(keywordToId).forEach(key => {
+    console.log(`  ${key}`);
   });
 
   for (const row of rows) {
@@ -533,27 +561,23 @@ async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToI
       const shape = getRowValue(row, ['shape', 'Shape', 'SHAPE'], headerMapping);
       const size = getRowValue(row, ['size', 'Size', 'SIZE'], headerMapping);
       const colorName = getRowValue(row, ['colorname', 'color_name', 'ColorName', 'Color_Name', 'COLORNAME', 'COLOR_NAME'], headerMapping);
-      
       // VALIDATION: Check required fields
       if (!shape || !size) {
-        console.warn(`Missing required fields - shape: ${shape}, size: ${size}`);
+        skippedRecords.push({ rowIndex, row, reason: `Missing required fields - shape: ${shape}, size: ${size}` });
+        rowIndex++;
         continue;
       }
-      
       const shapeId = shapeNameToId[shape?.trim().toUpperCase()];
-      
       if (!shapeId) {
-        console.warn(`Shape not found: ${shape}`);
+        skippedRecords.push({ rowIndex, row, reason: `Shape not found: ${shape}` });
+        rowIndex++;
         continue;
       }
-
       for (const colorPrefix in colorData) {
         const colorInfo = colorData[colorPrefix];
-        
         // Look for weight and rate columns with flexible naming
         let weightColumn = null;
         let rateColumn = null;
-        
         // Check for weight column variations
         const weightKeys = ['weight', 'wt', 'w'];
         for (const key of weightKeys) {
@@ -562,7 +586,6 @@ async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToI
             break;
           }
         }
-        
         // Check for rate column variations
         const rateKeys = ['rate', 'price', 'cost', 'amount', 'r', 'p'];
         for (const key of rateKeys) {
@@ -571,56 +594,54 @@ async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToI
             break;
           }
         }
-        
         if (weightColumn && rateColumn) {
-          const code = COLOR_CODE_MAP[colorPrefix];
-          if (!code || !keywordToId[code]) {
-            console.warn(`Color code not found: ${colorPrefix}`);
+          // Always use uppercase for colorPrefix lookup
+          const colorKey = colorPrefix.toUpperCase();
+          const code = COLOR_CODE_MAP[colorKey];
+          if (!code) {
+            console.log(`[DEBUG] COLOR_CODE_MAP missing for colorKey: ${colorKey}`);
+            skippedRecords.push({ rowIndex, row, reason: `Color code not found: ${colorKey}` });
             continue;
           }
-
+          if (!keywordToId[code]) {
+            console.log(`[DEBUG] like_keyword not found in DB for code: ${code}`);
+            skippedRecords.push({ rowIndex, row, reason: `Color code not found: ${colorKey}` });
+            continue;
+          }
           const weight = row[weightColumn];
           const rate = row[rateColumn];
-
           // VALIDATION: Check if weight and rate exist
           if (weight === null || weight === undefined || rate === null || rate === undefined) {
-            console.warn(`Missing weight or rate for color ${colorPrefix}: weight=${weight}, rate=${rate}`);
+            skippedRecords.push({ rowIndex, row, reason: `Missing weight or rate for color ${colorKey}: weight=${weight}, rate=${rate}` });
             continue;
           }
-
           let colorId = keywordToId[code];
           let colorNameFinal = code;
-          
           // If user passes colorName, validate
           if (colorName) {
             if (colorName.trim().toLowerCase() !== code.trim().toLowerCase()) {
-              console.warn(`Invalid colorName selection: ${colorName} for ${code}`);
+              skippedRecords.push({ rowIndex, row, reason: `Invalid colorName selection: ${colorName} for ${code}` });
               continue;
             }
             colorNameFinal = colorName;
           }
-
           // VALIDATION: Validate numeric fields - Allow -1 for weight and 0 for rate
           const weightNum = parseFloat(weight);
           const rateNum = parseFloat(rate);
-
           if (isNaN(weightNum) || isNaN(rateNum)) {
-            console.warn(`Invalid weight or rate for color ${colorPrefix}: weight=${weight}(${weightNum}), rate=${rate}(${rateNum})`);
+            skippedRecords.push({ rowIndex, row, reason: `Invalid weight or rate for color ${colorKey}: weight=${weight}(${weightNum}), rate=${rate}(${rateNum})` });
             continue;
           }
-
           // Allow -1 for weight (placeholder value) and 0 for rate
           if (weightNum === 0 && rateNum === 0) {
-            console.warn(`Both weight and rate are zero for color ${colorPrefix}, skipping: weight=${weight}, rate=${rate}`);
+            skippedRecords.push({ rowIndex, row, reason: `Both weight and rate are zero for color ${colorKey}, skipping: weight=${weight}, rate=${rate}` });
             continue;
           }
-
           // VALIDATION: Ensure all required fields are present
           if (!source || !['shapegemstoneDR', 'shapegemstonelc'].includes(source)) {
-            console.warn(`Invalid colorModel source: ${source}`);
+            skippedRecords.push({ rowIndex, row, reason: `Invalid colorModel source: ${source}` });
             continue;
           }
-
           const entry = {
             Shapename: new mongoose.Types.ObjectId(shapeId.toString()), // Note: Capital S
             weight: weightNum,
@@ -634,21 +655,21 @@ async function processComplexFormat(rows, headers, diamondTypeCode, shapeNameToI
             createdOn: new Date(),
             isDeleted: false
           };
-
           // FINAL VALIDATION: Double-check all required fields
           if (entry.Shapename && entry.weight && entry.size && entry.Price && entry.color && entry.colorModel && entry.diamondType) {
             entries.push(entry);
           } else {
-            console.warn('[DEBUG] Complex entry validation failed:', entry);
+            skippedRecords.push({ rowIndex, row, reason: '[DEBUG] Complex entry validation failed' });
           }
         }
       }
+      rowIndex++;
     } catch (rowError) {
-      console.error(`Error processing complex row:`, rowError);
+      skippedRecords.push({ rowIndex, row, reason: `Error processing complex row: ${rowError.message}` });
+      rowIndex++;
       continue;
     }
   }
-  
   console.log(`[DEBUG] processComplexFormat created ${entries.length} valid entries`);
   return entries;
 }
