@@ -929,7 +929,7 @@ const schemas = {
   availableRingSizes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'RingSize' }],
   stoneSize : [{ 
     stonesizeValue : { type: String }, // e.g., "0.5 Carat"
-    stonesizeid : { type: mongoose.Schema.Types.ObjectId, ref: 'diamond' },
+    stonesizeid : { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
   
   
   }], // Default stone size
