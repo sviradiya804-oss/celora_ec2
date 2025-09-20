@@ -947,6 +947,8 @@ const schemas = {
     stoneCode: { type: String }, // Store the stone code for quick access
     isSelected: { type: Boolean, default: false },
     stoneShape : { type : String },
+    caratSize: { type: String },
+      weight: { type: Number },
     stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
   }],
   
@@ -958,7 +960,8 @@ const schemas = {
       refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR
     },
     stoneShape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' },
-    stoneSize: { type: mongoose.Schema.Types.ObjectId, ref: 'caratSize' },
+    caratSize: { type: String },
+    weight: { type: Number },
     stoneCount: { type: Number },
     stoneType: { type: String },
     stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
