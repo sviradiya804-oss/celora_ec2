@@ -946,6 +946,7 @@ const schemas = {
     stoneName: { type: String }, // Store the actual name for quick access
     stoneCode: { type: String }, // Store the stone code for quick access
     isSelected: { type: Boolean, default: false },
+    stoneShape : { type : String },
     stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
   }],
   
@@ -1160,7 +1161,6 @@ const schemas = {
     }
   }]
   },
-
   
 
   // Discounts
