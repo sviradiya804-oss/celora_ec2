@@ -136,7 +136,7 @@ const GUEST_PUBLIC_RESOURCES = [
 'inquiry','addbanners','retailer','coupons','full-discount','top-header-intro','intro-popup',
 'promotional-stripe','carat-size','subscribers','user-list','packaging','socialpost',
 'virtual-appointment','add-blog','blog-list','users','role&permission','wishlist','cart',
-'payment','contactus'
+'payment','contactus','wishlist'
 ];
 
 // Get group for a resource
