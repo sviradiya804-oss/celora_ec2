@@ -15,20 +15,22 @@ const methodToActionMap = {
 
 exports.protect = async (req, res, next) => {
   const action = methodToActionMap[req.method];
-  const resource = req.params.indexName;
+  
+  // Extract resource from params or from URL path
+  let resource = req.params.indexName;
+  if (!resource) {
+    // Extract resource from path for specific routes like /api/wishlist, /api/cart, etc.
+    // Use req.originalUrl to get the full path since req.path is relative to the router
+    const fullPath = req.originalUrl || req.path;
+    const pathSegments = fullPath.split('/').filter(segment => segment);
+    if (pathSegments.length >= 2 && pathSegments[0] === 'api') {
+      resource = pathSegments[1];
+    }
+  }
 
   try {
-    // Normalize resource (some routes use pluralization/casing)
-    const normalizedResource = (resource || '').toLowerCase();
-    const publicAllowed = isPublicResource(normalizedResource, action);
-
-    // Bypass token validation for public resources
-    if (publicAllowed) {
-      console.log(`[Auth] Public route allowed for guests: ${req.method} ${req.path} -> ${normalizedResource}#${action}`);
-      return next();
-    }
-
-    // If an Authorization header is present, validate token and populate req.user.
+    // If an Authorization header is present, always validate token and populate req.user.
+    // Only when there's no token present do we consult the GUEST role for public access.
     let token;
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
       token = req.headers.authorization.split(' ')[1];
@@ -43,6 +45,16 @@ exports.protect = async (req, res, next) => {
         return res.status(401).json({ message: 'User not found' });
       }
 
+      return next();
+    }
+
+    // No token provided -> allow if resource is public for guests
+    // Normalize resource (some routes use pluralization/casing)
+    const normalizedResource = (resource || '').toLowerCase();
+    const publicAllowed = isPublicResource(normalizedResource, action);
+
+    if (publicAllowed) {
+      console.log(`[Auth] Public route allowed for guests: ${req.method} ${req.originalUrl || req.path} -> ${normalizedResource}#${action}`);
       return next();
     }
 
