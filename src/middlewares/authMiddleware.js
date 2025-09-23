@@ -18,8 +18,17 @@ exports.protect = async (req, res, next) => {
   const resource = req.params.indexName;
 
   try {
-    // If an Authorization header is present, always validate token and populate req.user.
-    // Only when there's no token present do we consult the GUEST role for public access.
+    // Normalize resource (some routes use pluralization/casing)
+    const normalizedResource = (resource || '').toLowerCase();
+    const publicAllowed = isPublicResource(normalizedResource, action);
+
+    // Bypass token validation for public resources
+    if (publicAllowed) {
+      console.log(`[Auth] Public route allowed for guests: ${req.method} ${req.path} -> ${normalizedResource}#${action}`);
+      return next();
+    }
+
+    // If an Authorization header is present, validate token and populate req.user.
     let token;
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
       token = req.headers.authorization.split(' ')[1];
@@ -37,28 +46,11 @@ exports.protect = async (req, res, next) => {
       return next();
     }
 
-    // No token provided -> allow if resource is public for guests
-    // Normalize resource (some routes use pluralization/casing)
-    const normalizedResource = (resource || '').toLowerCase();
-    const publicAllowed = isPublicResource(normalizedResource, action);
-
-    if (publicAllowed) {
-      console.log(`[Auth] Public route allowed for guests: ${req.method} ${req.path} -> ${normalizedResource}#${action}`);
-      return next();
-    }
-
     // No token and not public
-    return res.status(401).json({ message: 'Not authorized' });
+    return res.status(401).json({ message: 'Unauthorized: Token required' });
   } catch (err) {
-    // Surface concise jwt verification info for debugging without logging secrets
-    try {
-      const tokenLen = (typeof token === 'string') ? token.length : 0;
-      console.error('[Auth Error]', { name: err.name, message: err.message, tokenLen });
-    } catch (e) {
-      console.error('[Auth Error] (failed to log details)', e);
-    }
-
-    return res.status(401).json({ message: 'Token failed or unauthorized' });
+    console.error(`[Auth] Error in protect middleware: ${err.message}`);
+    return res.status(401).json({ message: 'Unauthorized: Invalid token' });
   }
 };
 

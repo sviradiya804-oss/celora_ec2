@@ -85,9 +85,6 @@ const PAGE_GROUPS = {
   'packaging': ['packaging'],
   
   // Social Post Group
-  'socialpost': ['socialposts', 'socialpost'],
-  
-  // Virtual Appointment Group
   'virtual-appointment': ['virtualappointments', 'virtualappointment'],
   
   // Add Blog Group
@@ -146,9 +143,11 @@ const getGroupForResource = (resource) => {
 
 // Check if resource is public for GUEST users
 const isPublicResource = (resource, action = 'read') => {
-  if (action !== 'read') return false;
   const normalizedResource = (resource || '').toLowerCase();
-  return GUEST_PUBLIC_RESOURCES.includes(normalizedResource);
+  if (action === 'read' || (action === 'create' && normalizedResource === 'retailer')) {
+    return GUEST_PUBLIC_RESOURCES.includes(normalizedResource);
+  }
+  return false;
 };
 
 // Get all resources in a group
