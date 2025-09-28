@@ -2325,7 +2325,7 @@ const schemas = {
           selectedOptions: {
             shape: { type: mongoose.Schema.Types.ObjectId, ref: 'Shape' },
             metaldetail: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
-            ringsize: { type: mongoose.Schema.Types.ObjectId, ref: 'RingSize' },
+            ringsize: { type: String },
             centerStone: {
               carat: { type: Number },
               color: { type: String },

@@ -259,6 +259,12 @@ router.post("/add", async (req, res) => {
     });
   } catch (err) {
     console.error("Cart add error:", err);
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({
+        error: 'Validation failed',
+        details: err.errors
+      });
+    }
     res.status(500).json({ error: "Internal server error" });
   }
 });
