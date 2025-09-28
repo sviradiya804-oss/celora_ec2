@@ -2316,12 +2316,32 @@ const schemas = {
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     sessionId: { type: String, required: true }, // Unique session identifier
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'user', required: true },
-
+    ringsize: { type: String }, // e.g., 6, 7, 8
     items: [
       {
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
         quantity: { type: Number, default: 1 },
-        selectedVariant: { type: String }, // e.g., "18k Yellow Gold"
+        selectedVariant: {
+          selectedOptions: {
+            shape: { type: mongoose.Schema.Types.ObjectId, ref: 'Shape' },
+            metaldetail: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
+            ringsize: { type: mongoose.Schema.Types.ObjectId, ref: 'RingSize' },
+            centerStone: {
+              carat: { type: Number },
+              color: { type: String },
+              clarity: { type: String }
+            },
+            engraving: {
+              text: { type: String },
+              font: { type: String },
+              position: { type: String }
+            }
+          },
+          customizations: {
+            metalType: { type: String },
+            gemstoneUpgrade: { type: Boolean }
+          }
+        },
         priceAtTime: { type: Number } // Lock-in price (historical)
       }
     ],

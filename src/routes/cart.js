@@ -4,6 +4,7 @@ const router = express.Router();
 const mongoose = require("mongoose");
 const Schema = require('../models/schema.js');
 const Stripe = require("stripe");
+const jwt = require('jsonwebtoken');
 require("dotenv").config();
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
@@ -19,7 +20,7 @@ const Cart = mongoose.models.cartModel || mongoose.model('cartModel', cartSchema
 const Order = mongoose.models.orderModel || mongoose.model('orderModel', orderSchema, 'orders');
 const Coupon = mongoose.models.couponModel || mongoose.model('couponModel', couponSchema, 'coupons');
 const Product = mongoose.models.productModel || mongoose.model('productModel', productSchema, 'products');
-
+const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', new mongoose.Schema(Schema.jewelry), 'jewelrys');
 // User model - check if it exists or create from User schema file
 let User;
 try {
@@ -159,15 +160,44 @@ function buildProductDescription(product, item) {
 // Add item to cart
 router.post("/add", async (req, res) => {
   try {
-    const { sessionId, userId, productId, quantity = 1, selectedVariant } = req.body;
+    let { sessionId, userId, productId, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
     console.log("Received productId:", productId);
 
-    if (!productId || !sessionId) {
-      return res.status(400).json({ error: "ProductId and sessionId are required" });
+    if (!productId) {
+      return res.status(400).json({ error: "ProductId is required" });
     }
 
-    // Find product using the pre-defined model
-    const product = await Product.findById({ _id: productId });
+    // Extract userId from req.user if available, otherwise fallback to token
+    if (!userId) {
+      if (req.user && req.user.userId) {
+        userId = req.user.userId;
+      } else {
+        const authHeader = req.headers.authorization;
+        if (!authHeader) {
+          return res.status(401).json({ error: "Authorization token is required" });
+        }
+
+        const token = authHeader.split(' ')[1]; // Assuming Bearer token format
+        try {
+          const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    
+          userId = decoded.id;
+        } catch (err) {
+          return res.status(401).json({ error: "Invalid or expired token" });
+        }
+      }
+    }
+
+    // Generate sessionId if not provided
+    if (!sessionId) {
+      sessionId = require('uuid').v4();
+    }
+
+    // Determine the model to use based on productType
+    const ProductModel = Jewelry;
+    console.log(({_id: new mongoose.Types.ObjectId(productId)}))
+    // Find product using the appropriate model
+    const product = await ProductModel.find({_id: new mongoose.Types.ObjectId(productId)});
     console.log("Product result:", product);
 
     if (!product) {
@@ -179,7 +209,7 @@ router.post("/add", async (req, res) => {
     if (!cart) {
       cart = new Cart({ 
         sessionId, 
-        userId, 
+        userId, // Explicitly set userId
         items: [],
         cartId: require('uuid').v1()
       });
@@ -199,24 +229,29 @@ router.post("/add", async (req, res) => {
     
     if (existingItem) {
       existingItem.quantity += quantity;
+      if (engravingOptions) {
+        existingItem.engravingOptions = engravingOptions; // Update engraving options if provided
+      }
     } else {
       cart.items.push({
         productId,
         quantity,
-        selectedVariant,
-        priceAtTime: product.price || 0
+        selectedVariant: { selectedOptions, customizations },
+        engravingOptions, // Add engraving options to the new item
+        priceAtTime: price || product.price || 0
       });
     }
 
     cart.updatedOn = new Date();
     await cart.save();
     
-    // Return cart with summary
+    // Return cart with summary and sessionId
     const cartSummary = await calculateCartSummary(cart);
     
     res.json({ 
       success: true,
       message: "Item added to cart", 
+      sessionId, // Include sessionId in the response
       cart: {
         ...cart.toObject(),
         summary: cartSummary
@@ -271,7 +306,7 @@ async function calculateCartSummary(cart) {
 // Update quantity
 router.put("/update", async (req, res) => {
   try {
-    const { sessionId, userId, productId, quantity } = req.body;
+    const { sessionId, userId, productId, quantity, engravingOptions } = req.body;
 
     const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
     if (!cart) return res.status(404).json({ error: "Cart not found" });
@@ -289,6 +324,9 @@ router.put("/update", async (req, res) => {
     if (!item) return res.status(404).json({ error: "Item not found in cart" });
 
     item.quantity = quantity;
+    if (engravingOptions) {
+      item.engravingOptions = engravingOptions; // Update engraving options if provided
+    }
     await cart.save();
 
     res.json({ message: "Quantity updated", cart });
