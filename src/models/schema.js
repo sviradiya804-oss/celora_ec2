@@ -803,14 +803,7 @@ const schemas = {
     weight: { type: Number }, // in grams
     metalType: { 
       type: String,
-      enum: ['10K', '14K', '18K', 'Silver925'],
       required: true
-    },
-    parameters: {
-      '10K': { type: Number }, // Weight for 10K gold
-      '14K': { type: Number }, // Weight for 14K gold
-      '18K': { type: Number }, // Weight for 18K gold
-      'Silver925': { type: Number } // Weight for Silver925
     }
   },
   
