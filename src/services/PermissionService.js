@@ -13,6 +13,11 @@ class PermissionService {
   static hasPermission(user, resource, action) {
     if (!user) return false;
 
+    // Allow guest users to delete the cart
+    if (user.role?.name === 'GUEST' && resource === 'cart' && action === 'delete') {
+      return true;
+    }
+
     // Get effective permissions (user permissions override role permissions)
     const permissions = user.permissions && user.permissions.length > 0 
       ? user.permissions 
