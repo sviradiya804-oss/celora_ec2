@@ -60,10 +60,12 @@ const schemas = {
     orderId: { type: String },
     referenceId: { type: String },
     date: { type: Date, default: Date.now },
-    customer: { type: mongoose.Schema.Types.ObjectId,
-      ref: 'User'},
-       isRetailerOrder: { type: Boolean, default: false },
-    customer: { 
+    customer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+    isRetailerOrder: { type: Boolean, default: false },
+    customer: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true
@@ -92,15 +94,15 @@ const schemas = {
         engravingDetails: {
           hasEngraving: { type: Boolean, default: false },
           engravingText: { type: String }, // The actual text to be engraved
-          engravingType: { 
-            type: String, 
-            enum: ['Text', 'Symbol', 'Date', 'Initials', 'Custom Design'] 
+          engravingType: {
+            type: String,
+            enum: ['Text', 'Symbol', 'Date', 'Initials', 'Custom Design']
           },
-          engravingLocation: { 
-            type: String, 
-            enum: ['Inside Band', 'Outside Band', 'Back', 'Front', 'Side', 'Custom Location'] 
+          engravingLocation: {
+            type: String,
+            enum: ['Inside Band', 'Outside Band', 'Back', 'Front', 'Side', 'Custom Location']
           },
-  
+
           customDesignFile: { type: String }, // URL to custom design file if applicable
           specialInstructions: { type: String }, // Customer's special instructions
           engravingCost: { type: Number, default: 0 }, // Cost for this specific engraving
@@ -174,37 +176,37 @@ const schemas = {
       }
     },
     // Additional fields for better order management
-    paymentStatus: { 
-      type: String, 
-      enum: ['pending', 'paid', 'failed', 'refunded'], 
-      default: 'pending' 
+    paymentStatus: {
+      type: String,
+      enum: ['pending', 'paid', 'failed', 'refunded'],
+      default: 'pending'
     },
     paymentDetails: {
       // Stripe identifiers
       stripeSessionId: { type: String },
       stripePaymentIntentId: { type: String },
       chargeId: { type: String },
-      
+
       // Amount and currency
       amountPaid: { type: Number },
       currency: { type: String, default: 'usd' },
-      
+
       // Payment method information
       paymentMethod: { type: String }, // 'card', 'bank_transfer', etc.
       paymentMethodDetails: { type: mongoose.Schema.Types.Mixed }, // Detailed payment method info from Stripe
-      
+
       // Payment status and timing
       paymentStatus: { type: String },
       paymentCreatedAt: { type: Date },
       paymentConfirmedAt: { type: Date },
       paymentIntentStatus: { type: String },
-      
+
       // Customer information from payment
       customerStripeId: { type: String },
       customerEmail: { type: String },
       customerName: { type: String },
       customerPhone: { type: String },
-      
+
       // Address information
       billingAddress: {
         line1: { type: String },
@@ -222,32 +224,32 @@ const schemas = {
         postal_code: { type: String },
         country: { type: String }
       },
-      
+
       // Financial details
       applicationFee: { type: Number },
       stripeFee: { type: Number },
       netAmount: { type: Number },
-      
+
       // Risk assessment
       riskLevel: { type: String }, // 'normal', 'elevated', 'highest'
       riskScore: { type: Number },
       networkStatus: { type: String },
       sellerMessage: { type: String },
-      
+
       // Receipt and transaction tracking
       receiptEmail: { type: String },
       receiptUrl: { type: String },
       balanceTransaction: { type: String },
-      
+
       // Processing details
       processingMethod: { type: String }, // 'automatic', 'manual'
       confirmationMethod: { type: String },
       captureMethod: { type: String },
-      
+
       // Metadata from Stripe
       sessionMetadata: { type: mongoose.Schema.Types.Mixed },
       paymentIntentMetadata: { type: mongoose.Schema.Types.Mixed },
-      
+
       // Tracking and audit
       paymentSource: { type: String }, // 'checkout_session', 'payment_intent_webhook', etc.
       lastUpdated: { type: Date, default: Date.now }
@@ -288,7 +290,7 @@ const schemas = {
     name: { type: String, required: true },
     shapeCode: { type: String }, //shapecode
     shapesubCode: [{ type: String, required: true }], // e.g., 'R' for Round, 'O' for Oval
-    
+
     //Remove in future
     shapeImgeurl: [{ type: String }], // URL to the image of the shape(both vector& Normal)
     shapeWithColorurl: [{ type: String }], // URL for color& cut variations(g,h,i,j,k)
@@ -309,8 +311,8 @@ const schemas = {
     VG: { type: String },
     image: { type: String },
     image2: { type: String },
-    diamond_front_image : { type : String },
-    diamond_side_image : { type : String },
+    diamond_front_image: { type: String },
+    diamond_side_image: { type: String },
 
     isActive: { type: Boolean, default: true }, // Web Display
     createdOn: { type: Date }, // Timestamp of submission
@@ -367,97 +369,97 @@ const schemas = {
   },
 
   diamond: {
-    diamondId : { type: String, unique: true, required: true }, // Unique diamond ID
-   stock_id: { type: String, unique: true, required: true }, // Unique diamond stock ID
-  ReportNo: { type: String, unique: true }, // Certificate report number
-  shape: { type: String, required: true }, // Shape of the diamond
-  carats: { type: Number, required: true }, // Carat weight
-  col: { type: String }, // Color grade
-  clar: { type: String }, // Clarity grade
-  cut: { type: String }, // Cut grade
-  pol: { type: String }, // Polish grade
-  symm: { type: String }, // Symmetry grade
-  flo: { type: String }, // Fluorescence
-  floCol: { type: String }, // Fluorescence color
-  length: { type: Number }, // Length in mm
-  width: { type: Number }, // Width in mm
-  height: { type: Number }, // Height in mm
-  depth: { type: Number }, // Depth percentage
-  table: { type: Number }, // Table percentage
-  culet: { type: String }, // Culet description
-  lab: { type: String }, // Lab name
-  girdle: { type: String }, // Girdle description
-  eyeClean: { type: String }, // Eye clean status
-  brown: { type: String, enum: ["Yes", "No"] }, // Brown hue presence
-  green: { type: String, enum: ["Yes", "No"] }, // Green hue presence
-  milky: { type: String, enum: ["Yes", "No"] }, // Milky presence
-  discount: { type: String }, // Discount percentage
-  price: { type: Number }, // Price in the specified currency
-  price_per_carat: { type: Number }, // Price per carat
-  video: { type: String }, // Video URL
-  image: { type: String }, // Image URL
-  pdf: { type: String }, // PDF certificate URL
-  mine_of_origin: { type: String }, // Origin of the mine
-  canada_mark_eligible: { type: Boolean }, // Canada mark eligible
-  is_returnable: { type: String, enum: ["Y", "N"] }, // Returnable status
-  lg: { type: String }, // Type/category
-  markup_price: { type: Number }, // Markup price
-  markup_currency: { type: String }, // Markup price currency
-  ReturnDays: { type: Number }, // Return days allowed
-  createdOn: { type: Date }, // Timestamp of submission
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  updatedOn: { type: Date },
-  updatedBy: {
-    type: mongoose.Schema.Types.ObjectId,
+    diamondId: { type: String, unique: true, required: true }, // Unique diamond ID
+    stock_id: { type: String, unique: true, required: true }, // Unique diamond stock ID
+    ReportNo: { type: String, unique: true }, // Certificate report number
+    shape: { type: String, required: true }, // Shape of the diamond
+    carats: { type: Number, required: true }, // Carat weight
+    col: { type: String }, // Color grade
+    clar: { type: String }, // Clarity grade
+    cut: { type: String }, // Cut grade
+    pol: { type: String }, // Polish grade
+    symm: { type: String }, // Symmetry grade
+    flo: { type: String }, // Fluorescence
+    floCol: { type: String }, // Fluorescence color
+    length: { type: Number }, // Length in mm
+    width: { type: Number }, // Width in mm
+    height: { type: Number }, // Height in mm
+    depth: { type: Number }, // Depth percentage
+    table: { type: Number }, // Table percentage
+    culet: { type: String }, // Culet description
+    lab: { type: String }, // Lab name
+    girdle: { type: String }, // Girdle description
+    eyeClean: { type: String }, // Eye clean status
+    brown: { type: String, enum: ["Yes", "No"] }, // Brown hue presence
+    green: { type: String, enum: ["Yes", "No"] }, // Green hue presence
+    milky: { type: String, enum: ["Yes", "No"] }, // Milky presence
+    discount: { type: String }, // Discount percentage
+    price: { type: Number }, // Price in the specified currency
+    price_per_carat: { type: Number }, // Price per carat
+    video: { type: String }, // Video URL
+    image: { type: String }, // Image URL
+    pdf: { type: String }, // PDF certificate URL
+    mine_of_origin: { type: String }, // Origin of the mine
+    canada_mark_eligible: { type: Boolean }, // Canada mark eligible
+    is_returnable: { type: String, enum: ["Y", "N"] }, // Returnable status
+    lg: { type: String }, // Type/category
+    markup_price: { type: Number }, // Markup price
+    markup_currency: { type: String }, // Markup price currency
+    ReturnDays: { type: Number }, // Return days allowed
+    createdOn: { type: Date }, // Timestamp of submission
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    updatedOn: { type: Date },
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
       ref: 'User'
     },
     isDeleted: { type: Boolean, default: false }
-},
+  },
 
   helddiamond: {
 
-    helddiamondId : { type: String, unique: true, required: true }, // Unique diamond ID
-   stock_id: { type: String, unique: true, required: true }, // Unique diamond stock ID
-  ReportNo: { type: String, unique: true }, // Certificate report number
-  shape: { type: String, required: true }, // Shape of the diamond
-  carats: { type: Number, required: true }, // Carat weight
-  col: { type: String }, // Color grade
-  clar: { type: String }, // Clarity grade
-  cut: { type: String }, // Cut grade
-  pol: { type: String }, // Polish grade
-  symm: { type: String }, // Symmetry grade
-  flo: { type: String }, // Fluorescence
-  floCol: { type: String }, // Fluorescence color
-  length: { type: Number }, // Length in mm
-  width: { type: Number }, // Width in mm
-  height: { type: Number }, // Height in mm
-  depth: { type: Number }, // Depth percentage
-  table: { type: Number }, // Table percentage
-  culet: { type: String }, // Culet description
-  lab: { type: String }, // Lab name
-  girdle: { type: String }, // Girdle description
-  eyeClean: { type: String }, // Eye clean status
-  brown: { type: String, enum: ["Yes", "No"] }, // Brown hue presence
-  green: { type: String, enum: ["Yes", "No"] }, // Green hue presence
-  milky: { type: String, enum: ["Yes", "No"] }, // Milky presence
-  discount: { type: String }, // Discount percentage
-  price: { type: Number }, // Price in the specified currency
-  price_per_carat: { type: Number }, // Price per carat
-  video: { type: String }, // Video URL
-  image: { type: String }, // Image URL
-  pdf: { type: String }, // PDF certificate URL
-  mine_of_origin: { type: String }, // Origin of the mine
-  canada_mark_eligible: { type: Boolean }, // Canada mark eligible
-  is_returnable: { type: String, enum: ["Y", "N"] }, // Returnable status
-  lg: { type: String }, // Type/category
-  markup_price: { type: Number }, // Markup price
-  markup_currency: { type: String }, // Markup price currency
-  ReturnDays: { type: Number }, // Return days allowed
-  createdOn: { type: Date }, // Timestamp of submission
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  updatedOn: { type: Date },
-  updatedBy: {
-    type: mongoose.Schema.Types.ObjectId,
+    helddiamondId: { type: String, unique: true, required: true }, // Unique diamond ID
+    stock_id: { type: String, unique: true, required: true }, // Unique diamond stock ID
+    ReportNo: { type: String, unique: true }, // Certificate report number
+    shape: { type: String, required: true }, // Shape of the diamond
+    carats: { type: Number, required: true }, // Carat weight
+    col: { type: String }, // Color grade
+    clar: { type: String }, // Clarity grade
+    cut: { type: String }, // Cut grade
+    pol: { type: String }, // Polish grade
+    symm: { type: String }, // Symmetry grade
+    flo: { type: String }, // Fluorescence
+    floCol: { type: String }, // Fluorescence color
+    length: { type: Number }, // Length in mm
+    width: { type: Number }, // Width in mm
+    height: { type: Number }, // Height in mm
+    depth: { type: Number }, // Depth percentage
+    table: { type: Number }, // Table percentage
+    culet: { type: String }, // Culet description
+    lab: { type: String }, // Lab name
+    girdle: { type: String }, // Girdle description
+    eyeClean: { type: String }, // Eye clean status
+    brown: { type: String, enum: ["Yes", "No"] }, // Brown hue presence
+    green: { type: String, enum: ["Yes", "No"] }, // Green hue presence
+    milky: { type: String, enum: ["Yes", "No"] }, // Milky presence
+    discount: { type: String }, // Discount percentage
+    price: { type: Number }, // Price in the specified currency
+    price_per_carat: { type: Number }, // Price per carat
+    video: { type: String }, // Video URL
+    image: { type: String }, // Image URL
+    pdf: { type: String }, // PDF certificate URL
+    mine_of_origin: { type: String }, // Origin of the mine
+    canada_mark_eligible: { type: Boolean }, // Canada mark eligible
+    is_returnable: { type: String, enum: ["Y", "N"] }, // Returnable status
+    lg: { type: String }, // Type/category
+    markup_price: { type: Number }, // Markup price
+    markup_currency: { type: String }, // Markup price currency
+    ReturnDays: { type: Number }, // Return days allowed
+    createdOn: { type: Date }, // Timestamp of submission
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    updatedOn: { type: Date },
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
       ref: 'User'
     },
     isDeleted: { type: Boolean, default: false }
@@ -477,11 +479,11 @@ const schemas = {
     Usduty: { type: Number, required: true }, // Price in %
     ShippingCharges: { type: Number, required: true }, // Shipping charges in %
     Packaging: { type: Number, required: true }, // Packaging charges in %
-    silver925 :{type :Number},
-    Rate10K :{type :Number},
-    Rate14k :{type :Number},
-    Rate18k :{type :Number},
-    Labour925: {type :Number},
+    silver925: { type: Number },
+    Rate10K: { type: Number },
+    Rate14k: { type: Number },
+    Rate18k: { type: Number },
+    Labour925: { type: Number },
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     updatedOn: { type: Date },
@@ -491,11 +493,11 @@ const schemas = {
     },
     isDeleted: { type: Boolean, default: false }
   },
- //diamondrates
+  //diamondrates
   diamondrate: {
-  //  diamondrateId: { type: String, unique: true }, // Fixed: use diamondRateId and make it unique
-    Shapename: {type:mongoose.Schema.Types.ObjectId, ref: 'shape' }, // e.g., 'Premium Diamonds', 'Value Diamonds'
-     diamondType: {
+    //  diamondrateId: { type: String, unique: true }, // Fixed: use diamondRateId and make it unique
+    Shapename: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' }, // e.g., 'Premium Diamonds', 'Value Diamonds'
+    diamondType: {
       type: String,
       enum: ['Natural', 'Labgrown', 'NaturalGemStone', 'LabGrownGemStone'],
       required: true
@@ -503,16 +505,16 @@ const schemas = {
     //  color: { type:mongoose.Schema.Types.ObjectId, ref: 'shapegemstoneDR' }, 
     // // e.g., 'D', 'E', 'F'
     color: {
-    type: mongoose.Schema.Types.ObjectId,
-    refPath: 'colorModel'
-  },
-  colorName : { type : String },
-  colorModel: {
-    type: String,
-    enum: ['shapegemstoneDR', 'shapegemstonelc'], // list all possible referenced collections
-    required: true
-  },
-    shape : {
+      type: mongoose.Schema.Types.ObjectId,
+      refPath: 'colorModel'
+    },
+    colorName: { type: String },
+    colorModel: {
+      type: String,
+      enum: ['shapegemstoneDR', 'shapegemstonelc'], // list all possible referenced collections
+      required: true
+    },
+    shape: {
       type: String
     },
     size: { type: String, required: true }, // e.g., '0.5-1.0 Carat', '1.0-2.0 Carat'
@@ -520,8 +522,8 @@ const schemas = {
     Price: { type: Number, required: true }, // Price per carat
     createdOn: { type: Date, default: Date.now }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    updatedOn: { type: Date}, // Timestamp of last update
-    updatedBy: { type: mongoose.Schema.Types.ObjectId,ref: 'User'},
+    updatedOn: { type: Date }, // Timestamp of last update
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     isDeleted: { type: Boolean, default: false }
   },
 
@@ -609,8 +611,8 @@ const schemas = {
     metalPriceId: { type: String },
     MetalName: { type: String, required: true }, // e.g., 'Gold', 'Silver', 'Platinum'  
     MetalType: { type: String, required: true }, // e.g., '18K', '14K', '925 Silver'
-    MetalPrice :{ type: Number, required: true }, // Price per gram
-     isActive: { type: Boolean, default: true }, // Web Display
+    MetalPrice: { type: Number, required: true }, // Price per gram
+    isActive: { type: Boolean, default: true }, // Web Display
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     updatedOn: { type: Date },
@@ -742,500 +744,508 @@ const schemas = {
   },
   //-- Add Jewelry --//
   jewelry: {
-  jewelryId: { type: String, unique: true, required: true },
-  title: { type: String, required: true },
-  description: { type: String },
-  slug: { type: String, unique: true },
-  
-  // Categories and Classification
-  category: {   value : { type : String } },
-  subCategory: { type: mongoose.Schema.Types.ObjectId, value : { type : String } },
-  collection: { type: mongoose.Schema.Types.ObjectId, ref: 'Collection' },
-  jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Ring', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
-  
+    jewelryId: { type: String, unique: true, required: true },
+    title: { type: String, required: true },
+    description: { type: String },
+    slug: { type: String, unique: true },
+
+    // Categories and Classification
+    category: { value: { type: String } },
+    subCategory: { type: mongoose.Schema.Types.ObjectId, value: { type: String } },
+    collection: { type: mongoose.Schema.Types.ObjectId, ref: 'Collection' },
+    jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Ring', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
+
 
     type: {
-    type: String,
-    required: true,
-    enum: [
-      'engagement',
-      'weddingbands',
-      'pendents',
-      'earrings',
-      'bracelets'
-    ]
-  },
-  subType: {
-    type: mongoose.Schema.Types.ObjectId,
-    refPath: 'subTypeModel'
-  },
-  subTypeModel: {
-    type: String,
-    required: true,
-    enum: [
-      'engagementsubtypelist',
-      'weddingbandssubtypelist',
-      'pendentsubtypelist',
-      'earringssubtypelist',
-      'braceletsubtypelist'
-    ]
-  },
-  // Subtypes - References to existing schemas
-  // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'engagementsubtypelist' }, // For engagement rings
-  // Alternative references for other types:
-  // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'weddingbandssubtypelist' }, // For wedding bands
-  // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'pendentsubtypelist' }, // For pendants
-  // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'earringssubtypelist' }, // For earrings
-  // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'braceletsubtypelist' }, // For bracelets
-  
-  // Type Classification
-  type: { 
-    type: String, 
-    enum: ['Premade', 'Custom'], 
-    default: 'Premade' 
-  },
-  
-  // Specifications
-  cadCode: { type: String, unique: true },
-  
-  // Metal Weight Configuration with specific parameters
-  metalWeight: {
-    weight: { type: Number }, // in grams
-    metalType: { 
       type: String,
-      required: true
-    }
-  },
-  
-  averageWidth: { type: Number }, // in mm
-  vintageNumber: { type: String },
-  
-  // SEO Meta Details
-  metaDetails: {
-    metaTitle: { type: String },
-    metaDescription: { type: String },
-    metaKeywords: [{ type: String }]
-  },
-  
-  // Relationships and Occasions
-  relationship: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Relation' }],
-  occasion: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Occasion' }],
+      required: true,
+      enum: [
+        'engagement',
+        'weddingbands',
+        'pendents',
+        'earrings',
+        'bracelets'
+      ]
+    },
+    subType: {
+      type: mongoose.Schema.Types.ObjectId,
+      refPath: 'subTypeModel'
+    },
+    subTypeModel: {
+      type: String,
+      required: true,
+      enum: [
+        'engagementsubtypelist',
+        'weddingbandssubtypelist',
+        'pendentsubtypelist',
+        'earringssubtypelist',
+        'braceletsubtypelist'
+      ]
+    },
+    // Subtypes - References to existing schemas
+    // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'engagementsubtypelist' }, // For engagement rings
+    // Alternative references for other types:
+    // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'weddingbandssubtypelist' }, // For wedding bands
+    // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'pendentsubtypelist' }, // For pendants
+    // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'earringssubtypelist' }, // For earrings
+    // subType: { type: mongoose.Schema.Types.ObjectId, ref: 'braceletsubtypelist' }, // For bracelets
 
-  // Diamond Type Configuration
-  diamondType: {
-    type: String,
-    enum: ['Natural', 'Lab', 'Both'],
-    default: 'Both'
-  },
-  
-  // Stone Configuration
-  stoneConfiguration: {
-    // Stone Shape from shape table
-    stoneShape: { 
-      type: mongoose.Schema.Types.ObjectId, 
-      ref: 'shape' 
+    // Type Classification
+    type: {
+      type: String,
+      enum: ['Premade', 'Custom'],
+      default: 'Premade'
     },
-    shapeValue: { type: String }, // Store the shape value/name
-    
-    // Stone Size from carat-size table
-    stoneSize: { 
-      type: mongoose.Schema.Types.ObjectId, 
-      ref: 'caratSize' 
+
+    // Specifications
+    cadCode: { type: String, unique: true },
+
+    // Metal Weight Configuration with specific parameters
+    metalWeight: {
+      weight: { type: Number }, // in grams
+      metalType: {
+        type: String,
+        required: true
+      }
     },
-    sizeValue: { type: String } // Store the size value
-  },
-  
-  // Customization Options
-  customizedJewelry: { type: Boolean, default: false },
-  isLabGrown: { type: Boolean, default: false },
-  estimatedDeliveryDays: { type: Number, default: 5 },
-  
-  // Engraving Options
-  engravingOptions: {
-    
-    engravingText: { type: String }, // Text to be engraved
-    
-    isEngravingAvailable: { type: Boolean, default: false },
-    
-    maxCharacters: { type: Number, default: 20 }, // Maximum characters allowed
-   
-    engravingCost: {
-      baseCost: { type: Number, default: 0 }, // Base cost for engraving
-      costPerCharacter: { type: Number, default: 0 }, // Additional cost per character
-      rushOrderCost: { type: Number, default: 0 } // Extra cost for rush orders
+
+    averageWidth: { type: Number }, // in mm
+    vintageNumber: { type: String },
+
+    // SEO Meta Details
+    metaDetails: {
+      metaTitle: { type: String },
+      metaDescription: { type: String },
+      metaKeywords: [{ type: String }]
     },
-    additionalDeliveryDays: { type: Number, default: 3 }, // Extra days needed for engraving
-    engravingInstructions: { type: String }, // Special instructions for engraving
-  
-  },
-  
-   // Available Metals
-  // availableMetals: {
-  //   gold: {
-  //     enabled: { type: Boolean, default: false },
-  //     types: [{
-  //       type: String,
-  //       enum: ['18k WhiteGold', '18k RoseGold', '18k YellowGold', '14k WhiteGold', '14k RoseGold', '14k YellowGold']
-  //     }]
-  //   },
-  //   silver: {
-  //     enabled: { type: Boolean, default: false },
-  //     types: [{ type: String, enum: ['2k White'] }]
-  //   },
-  //   vermeil: {
-  //     enabled: { type: Boolean, default: false },
-  //     types: [{ type: String, enum: ['YellowGold', 'WhiteGold', 'RoseGold'] }]
-  //   }
-  // },
- 
-  //  Available Metals
+
+    // Relationships and Occasions
+    relationship: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Relation' }],
+    occasion: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Occasion' }],
+
+    // Diamond Type Configuration
+    diamondType: {
+      type: String,
+      enum: ['Natural', 'Lab', 'Both'],
+      default: 'Both'
+    },
+
+    // Stone Configuration
+    stoneConfiguration: {
+      // Stone Shape from shape table
+      stoneShape: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'shape'
+      },
+      shapeValue: { type: String }, // Store the shape value/name
+
+      // Stone Size from carat-size table
+      stoneSize: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'caratSize'
+      },
+      sizeValue: { type: String } // Store the size value
+    },
+
+    // Customization Options
+    customizedJewelry: { type: Boolean, default: false },
+    isLabGrown: { type: Boolean, default: false },
+    estimatedDeliveryDays: { type: Number, default: 5 },
+
+    // Engraving Options
+    engravingOptions: {
+
+      engravingText: { type: String }, // Text to be engraved
+
+      isEngravingAvailable: { type: Boolean, default: false },
+
+      maxCharacters: { type: Number, default: 20 }, // Maximum characters allowed
+
+      engravingCost: {
+        baseCost: { type: Number, default: 0 }, // Base cost for engraving
+        costPerCharacter: { type: Number, default: 0 }, // Additional cost per character
+        rushOrderCost: { type: Number, default: 0 } // Extra cost for rush orders
+      },
+      additionalDeliveryDays: { type: Number, default: 3 }, // Extra days needed for engraving
+      engravingInstructions: { type: String }, // Special instructions for engraving
+
+    },
+
+    // Available Metals
+    // availableMetals: {
+    //   gold: {
+    //     enabled: { type: Boolean, default: false },
+    //     types: [{
+    //       type: String,
+    //       enum: ['18k WhiteGold', '18k RoseGold', '18k YellowGold', '14k WhiteGold', '14k RoseGold', '14k YellowGold']
+    //     }]
+    //   },
+    //   silver: {
+    //     enabled: { type: Boolean, default: false },
+    //     types: [{ type: String, enum: ['2k White'] }]
+    //   },
+    //   vermeil: {
+    //     enabled: { type: Boolean, default: false },
+    //     types: [{ type: String, enum: ['YellowGold', 'WhiteGold', 'RoseGold'] }]
+    //   }
+    // },
+
+    //  Available Metals
     availableMetals: [{
       metal: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'MetalDetail',
-      
+
       },
       metalType: { type: String },
       metalCode: { type: String }, // e.g., '18K'
 
     }],
-  
-  
-  
-  // Default metal selection
-  defaultMetal: { type: String },
-  
-  // Available Shapes
-  availableShapes: [{
-    enabled: { type: Boolean, default: false },
 
-    shape: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'ShapeDetail',
+
+
+    // Default metal selection
+    defaultMetal: { type: String },
+
+    // Available Shapes
+    availableShapes: [{
+      enabled: { type: Boolean, default: false },
+
+      shape: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'ShapeDetail',
       },
-      shapeCode : { type: String }, // e.g., 'RD' for Round
-    name : { type: String }, // e.g., 'Round', 'Oval'
-  }],
-  defaultShape: { type: String },
-  
-  // Available Ring Sizes (if applicable)
-  availableRingSizes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'RingSize' }],
-  stoneSize : [{ 
-    stonesizeValue : { type: String }, // e.g., "0.5 Carat"
-    stonesizeid : { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
-  
-  
-  }], // Default stone size
- centerStoneVariation: [{
-  // Select all option
-  selectAll: { type: Boolean, default: false },
-  
-  // Dynamic stones from shapegemstoneDR
-  selectedStones: [{
-    stoneReference: { 
-      type: mongoose.Schema.Types.ObjectId, 
-         refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR 
-    },
-    stoneName: { type: String }, // Store the actual name for quick access
-    stoneCode: { type: String }, // Store the stone code for quick access
-    isSelected: { type: Boolean, default: false },
-    stoneShape : { type : String },
-    caratSize: { type: String },
-      weight: { type: Number },
-    stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
-  }],
-  
-  // Accent stones configuration
-  accentStones: [{
-    stoneName: { type: String }, // e.g., "Blue Topaz(DRBT)"
-    stoneReference: { 
-      type: mongoose.Schema.Types.ObjectId, 
-      refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR
-    },
-    stoneShape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' },
-    caratSize: { type: String },
-    weight: { type: Number },
-    stoneCount: { type: Number },
-    stoneType: { type: String },
-    stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
-  }]
-}],
-  
-  // LC Variations (Lab Created Variations)
- lcVariations: [{
-  selectAll: { type: Boolean, default: false },
-  selectedStones: [{
-    stoneReference: { 
-      type: mongoose.Schema.Types.ObjectId, 
-      ref: 'shapegemstoneLC' 
-    },
-    stoneName: { type: String }, // Store the actual name for quick access
-    stoneCode: { type: String }, // Store the stone code for quick access
-    isSelected: { type: Boolean, default: false }
-  }]
-}],
+      shapeCode: { type: String }, // e.g., 'RD' for Round
+      name: { type: String }, // e.g., 'Round', 'Oval'
+    }],
+    defaultShape: { type: String },
 
-  
-  // Stone Rate Data (From screenshot example)
-  stoneRateData: [{
-    shape: { type: String }, // e.g., "Heart"
-    color: { type: String }, // e.g., "Lab White Diamond", "Amethyst"
-    size: { type: String }, // e.g., "6x6mm"
-    weight: { type: Number }, // in ct
-    pricePerCarat: { type: Number },
-    rate: { type: Number },
-    isAvailable: { type: Boolean, default: true }
-  }],
-  
-  // Other Diamonds (Based on screenshot)
-  otherDiamonds: [{
-    shape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' }, // e.g., "Asscher"
-    caratSize: { type: mongoose.Schema.Types.ObjectId, ref: 'caratSize' }, // e.g., "8mm (3 ct)"
-    diamondCount: { type: Number, default: 1 },
-    color: { type: String }, // e.g., "Lab White Diamond(CV)"
-    
-    // Diamond Rate Data for this specific diamond
-    diamondRateData: [{
-      shape: { type: String },
-      color: { type: String },
-      caratSize: { type: String },
+    // Available Ring Sizes (if applicable)
+    availableRingSizes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'RingSize' }],
+    stoneSize: [{
+      stonesizeValue: { type: String }, // e.g., "0.5 Carat"
+      stonesizeid: { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
+
+
+    }], // Default stone size
+    centerStoneVariation: [{
+      // Select all option
+      selectAll: { type: Boolean, default: false },
+
+      // Dynamic stones from shapegemstoneDR
+      selectedStones: [{
+        stoneReference: {
+          type: mongoose.Schema.Types.ObjectId,
+          refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR 
+        },
+        stoneName: { type: String }, // Store the actual name for quick access
+        stoneCode: { type: String }, // Store the stone code for quick access
+        isSelected: { type: Boolean, default: false },
+        stoneShape: { type: String },
+        caratSize: { type: String },
+        weight: { type: Number },
+        stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
+      }],
+
+      // Accent stones configuration
+      accentStones: [{
+        stoneName: { type: String }, // e.g., "Blue Topaz(DRBT)"
+        stoneReference: {
+          type: mongoose.Schema.Types.ObjectId,
+          refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR
+        },
+        stoneShape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' },
+        caratSize: { type: String },
+        weight: { type: Number },
+        stoneCount: { type: Number },
+        stoneType: { type: String },
+        stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
+      }]
+    }],
+
+    // LC Variations (Lab Created Variations)
+    lcVariations: [{
+      selectAll: { type: Boolean, default: false },
+      selectedStones: [{
+        stoneReference: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'shapegemstoneLC'
+        },
+        stoneName: { type: String }, // Store the actual name for quick access
+        stoneCode: { type: String }, // Store the stone code for quick access
+        isSelected: { type: Boolean, default: false }
+      }]
+    }],
+
+
+    // Stone Rate Data (From screenshot example)
+    stoneRateData: [{
+      shape: { type: String }, // e.g., "Heart"
+      color: { type: String }, // e.g., "Lab White Diamond", "Amethyst"
+      size: { type: String }, // e.g., "6x6mm"
       weight: { type: Number }, // in ct
       pricePerCarat: { type: Number },
-      rate: { type: Number }
-    }]
-  }],
-  
-  // Diamond Configuration - Reference to dynamic diamond rates
-  diamondRates: [{
-    rateReference: { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' }, // Reference to dynamic diamond rate schema
-    groupName: { type: String, required: true }, // e.g., "Group 1", "Group 2"
-    sizeRange: { type: String }, // e.g., "0.8mm to 1.25mm"
-    minimumQuantity: { type: Number, default: 0 }, // Minimum quantity (0 or 1 as requested)
-    pricePerCarat: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-    costPerCarat: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-    // Diamond size subgroups within this group
-    subGroups: [{
-      variable: { type: String }, // e.g., "0.8mm", "0.9mm", "1mm"
-      carat: { type: Number }, // e.g., 0.0033, 0.004, 0.005
-      numberOfDiamonds: { type: Number, default: 0 },
-      estimatedCost: {
-        natural: { type: Number, default: 0 },
-        lab: { type: Number, default: 0 }
-      }
+      rate: { type: Number },
+      isAvailable: { type: Boolean, default: true }
     }],
-    totalEstimatedCost: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    }
-  }],
-  
-  // Added Diamonds Summary (from the interface)
-  addedDiamonds: {
-    totalCostNatural: { type: Number, default: 0 },
-    totalCostLab: { type: Number, default: 0 },
-    selectedDiamonds: [{
-      group: { type: String },
-      size: { type: String },
-      caratWeight: { type: Number },
-      costNatural: { type: Number },
-      costLab: { type: Number }
-    }]
-  },
-  
-  // Pricing Structure
-  pricing: {
-    // Currency and exchange rate reference
-    baseCurrency: { type: String, default: 'USD' }, // Base currency
-    exchangeRate: { type: mongoose.Schema.Types.ObjectId, ref: 'exchangerate' }, // Reference to exchange rate schema
-    
-  // Variations Array
-  variations: [{
-   metal: {
-      id: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
-      name: { type: String },   // e.g. 14K, 18K, 22K
-    },
-    diamond: {
-      id: { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
-      shape: { type: String },
-      color: { type: String },
-      size: { type: String },       // e.g. "10x5 mm"
-      weight: { type: Number },     // carat weight
-      pricePerCt: { type: Number }, // from diamondRate
-      totalRate: { type: Number }   // computed: weight * pricePerCt
-    },
-    labourCost: {
-      id: { type: mongoose.Schema.Types.ObjectId, ref: 'LabourRate' },
-      pricePerGram: { type: Number, default: 0 },
-      totalCost: { type: Number, default: 0 }
-    },
-    totalPrice: { type: Number, default: 0 }, // final computed price for this variation
-    isAvailable: { type: Boolean, default: true }
-  }],
-     // Array so each metal type (14K, 18K, etc.) can have its own pricing
-  metalPricing: [{
-    metal: {
-      id: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
-      name: { type: String } // e.g., "14K", "18K", "Platinum"
-    },
 
-    // Final Price (quick filter)
-    finalPrice: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
+    // Other Diamonds (Based on screenshot)
+    otherDiamonds: [{
+      shape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' }, // e.g., "Asscher"
+      caratSize: { type: mongoose.Schema.Types.ObjectId, ref: 'caratSize' }, // e.g., "8mm (3 ct)"
+      diamondCount: { type: Number, default: 1 },
+      color: { type: String }, // e.g., "Lab White Diamond(CV)"
 
-    // Base cost
-    cost: { type: Number, default: 0 },
+      // Diamond Rate Data for this specific diamond
+      diamondRateData: [{
+        shape: { type: String },
+        color: { type: String },
+        caratSize: { type: String },
+        weight: { type: Number }, // in ct
+        pricePerCarat: { type: Number },
+        rate: { type: Number }
+      }]
+    }],
 
-    // Profit margin
-    profit: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-
-    // Metal pricing
-    metalCost: {
-      pricePerGram: {
+    // Diamond Configuration - Reference to dynamic diamond rates
+    diamondRates: [{
+      rateReference: { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' }, // Reference to dynamic diamond rate schema
+      groupName: { type: String, required: true }, // e.g., "Group 1", "Group 2"
+      sizeRange: { type: String }, // e.g., "0.8mm to 1.25mm"
+      minimumQuantity: { type: Number, default: 0 }, // Minimum quantity (0 or 1 as requested)
+      pricePerCarat: {
         natural: { type: Number, default: 0 },
         lab: { type: Number, default: 0 }
       },
-      totalCost: {
+      costPerCarat: {
+        natural: { type: Number, default: 0 },
+        lab: { type: Number, default: 0 }
+      },
+      // Diamond size subgroups within this group
+      subGroups: [{
+        variable: { type: String }, // e.g., "0.8mm", "0.9mm", "1mm"
+        carat: { type: Number }, // e.g., 0.0033, 0.004, 0.005
+        numberOfDiamonds: { type: Number, default: 0 },
+        estimatedCost: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        }
+      }],
+      totalEstimatedCost: {
         natural: { type: Number, default: 0 },
         lab: { type: Number, default: 0 }
       }
-    },
-
-    // Labour cost (same for natural & lab if not specified)
-    labourCost: {
-      pricePerGram: { type: Number, default: 0 },
-      totalCost: { type: Number, default: 0 }
-    },
-
-    // Total Metal + Labour
-    totalMetalLabour: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-
-    // Metal + Labour + GST
-    totalMetalLabourGst: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-
-    // Diamond costs
-    diamondRateCost: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-
-    totalDiamondRate: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-
-    // Totals
-    totalAmount: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    },
-
-    // Additional charges
-    shippingCharges: { type: Number, default: 90 },
-    packagingCharges: { type: Number, default: 20 },
-
-    // Grand Total
-    grandTotal: {
-      natural: { type: Number, default: 0 },
-      lab: { type: Number, default: 0 }
-    }
-  }]
-  },
-  
-
-  // Discounts
-  discounts: {
-    specialDiscount: { type: Number, default: 0 }, // percentage
-    specialLabDiscount: { type: Number, default: 0 }, // percentage
-    applicableDiscounts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Discount' }]
-  },
-   favourite :{ type : Boolean, default : false },
-   bestseller: { type : Boolean, default : false },
-  
-  // Images - Comprehensive image support (PNG, JPEG, GIF, etc.)
-  images: {
-    // Main product images by shape
-    oval: [{ type: String }], // Shape-specific images
-    round: [{ type: String }],
-    pear: [{ type: String }],
-    cushion: [{ type: String }],
-    emerald: [{ type: String }],
-    asscher: [{ type: String }],
-    heart: [{ type: String }],
-    princess: [{ type: String }],
-    marquise: [{ type: String }],
-    radiant: [{ type: String }],
-    
-    // Image variations by metal and color
-    variationImages: [{
-      metalType: { type: String }, // e.g., '18k WhiteGold', '18k RoseGold'
-      shape: { type: String }, // e.g., 'oval', 'round'
-      images: [{ type: String }] // Multiple images for this variation
     }],
-    
-    // Additional image types
-    main: [{ type: String }], // Main product showcase images
-    model: [{ type: String }], // Model wearing images
-    lifestyle: [{ type: String }], // Lifestyle/context images
-    detail: [{ type: String }], // Close-up detail images
-    thumbnail: { type: String }, // Single thumbnail for listings
-    
-    // 360 model support (for future implementation)
-    model360: {
-      enabled: { type: Boolean, default: false },
-      modelUrl: { type: String }, // URL to 3D model file
-      viewerConfig: { type: mongoose.Schema.Types.Mixed } // Configuration for 360 viewer
-    }
+
+    // Added Diamonds Summary (from the interface)
+    addedDiamonds: {
+      totalCostNatural: { type: Number, default: 0 },
+      totalCostLab: { type: Number, default: 0 },
+      selectedDiamonds: [{
+        group: { type: String },
+        size: { type: String },
+        caratWeight: { type: Number },
+        costNatural: { type: Number },
+        costLab: { type: Number }
+      }],
+      metalPricing: [{
+        metal: {
+          name: { type: String } // e.g., "14K", "18K", "Platinum"
+        },
+
+        // Final Price (quick filter)
+        price: { type: Number, default: 0 },
+      }],
+    },
+
+    // Pricing Structure
+    pricing: {
+      // Currency and exchange rate reference
+      baseCurrency: { type: String, default: 'USD' }, // Base currency
+      exchangeRate: { type: mongoose.Schema.Types.ObjectId, ref: 'exchangerate' }, // Reference to exchange rate schema
+
+      // Variations Array
+      variations: [{
+        metal: {
+          id: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
+          name: { type: String },   // e.g. 14K, 18K, 22K
+        },
+        diamond: {
+          id: { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
+          shape: { type: String },
+          color: { type: String },
+          size: { type: String },       // e.g. "10x5 mm"
+          weight: { type: Number },     // carat weight
+          pricePerCt: { type: Number }, // from diamondRate
+          totalRate: { type: Number }   // computed: weight * pricePerCt
+        },
+        labourCost: {
+          id: { type: mongoose.Schema.Types.ObjectId, ref: 'LabourRate' },
+          pricePerGram: { type: Number, default: 0 },
+          totalCost: { type: Number, default: 0 }
+        },
+        totalPrice: { type: Number, default: 0 }, // final computed price for this variation
+        isAvailable: { type: Boolean, default: true }
+      }],
+      // Array so each metal type (14K, 18K, etc.) can have its own pricing
+      metalPricing: [{
+        metal: {
+          id: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
+          name: { type: String } // e.g., "14K", "18K", "Platinum"
+        },
+
+        // Final Price (quick filter)
+        finalPrice: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        // Base cost
+        cost: { type: Number, default: 0 },
+
+        // Profit margin
+        profit: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        // Metal pricing
+        metalCost: {
+          pricePerGram: {
+            natural: { type: Number, default: 0 },
+            lab: { type: Number, default: 0 }
+          },
+          totalCost: {
+            natural: { type: Number, default: 0 },
+            lab: { type: Number, default: 0 }
+          }
+        },
+
+        // Labour cost (same for natural & lab if not specified)
+        labourCost: {
+          pricePerGram: { type: Number, default: 0 },
+          totalCost: { type: Number, default: 0 }
+        },
+
+        // Total Metal + Labour
+        totalMetalLabour: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        // Metal + Labour + GST
+        totalMetalLabourGst: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        // Diamond costs
+        diamondRateCost: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        totalDiamondRate: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        // Totals
+        totalAmount: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        },
+
+        // Additional charges
+        shippingCharges: { type: Number, default: 90 },
+        packagingCharges: { type: Number, default: 20 },
+
+        // Grand Total
+        grandTotal: {
+          natural: { type: Number, default: 0 },
+          lab: { type: Number, default: 0 }
+        }
+      }]
+    },
+
+
+    // Discounts
+    discounts: {
+      specialDiscount: { type: Number, default: 0 }, // percentage
+      specialLabDiscount: { type: Number, default: 0 }, // percentage
+      applicableDiscounts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Discount' }]
+    },
+    favourite: { type: Boolean, default: false },
+    bestseller: { type: Boolean, default: false },
+
+    // Images - Comprehensive image support (PNG, JPEG, GIF, etc.)
+    images: {
+      // Main product images by shape
+      oval: [{ type: String }], // Shape-specific images
+      round: [{ type: String }],
+      pear: [{ type: String }],
+      cushion: [{ type: String }],
+      emerald: [{ type: String }],
+      asscher: [{ type: String }],
+      heart: [{ type: String }],
+      princess: [{ type: String }],
+      marquise: [{ type: String }],
+      radiant: [{ type: String }],
+
+      // Image variations by metal and color
+      variationImages: [{
+        metalType: { type: String }, // e.g., '18k WhiteGold', '18k RoseGold'
+        shape: { type: String }, // e.g., 'oval', 'round'
+        images: [{ type: String }] // Multiple images for this variation
+      }],
+
+      // Additional image types
+      main: [{ type: String }], // Main product showcase images
+      model: [{ type: String }], // Model wearing images
+      lifestyle: [{ type: String }], // Lifestyle/context images
+      detail: [{ type: String }], // Close-up detail images
+      thumbnail: { type: String }, // Single thumbnail for listings
+
+      // 360 model support (for future implementation)
+      model360: {
+        enabled: { type: Boolean, default: false },
+        modelUrl: { type: String }, // URL to 3D model file
+        viewerConfig: { type: mongoose.Schema.Types.Mixed } // Configuration for 360 viewer
+      }
+    },
+
+    // SEO and Marketing
+    metaTitle: { type: String },
+    metaDescription: { type: String },
+    tags: [{ type: String }],
+
+    // Inventory and Availability
+    status: { type: String, enum: ['draft', 'active', 'inactive', 'discontinued'], default: 'draft' },
+    inventory: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
+    inStock: { type: Boolean, default: true },
+    stockQuantity: { type: Number, default: 0 },
+
+    // Business Relations
+    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+    retailer: { type: mongoose.Schema.Types.ObjectId, ref: 'retailer' },
+
+    // Featured and Highlights
+    isFeatured: { type: Boolean, default: false },
+    isHighlighted: { type: Boolean, default: false },
+    isNewArrival: { type: Boolean, default: false },
+    isBestSeller: { type: Boolean, default: false },
+
+    // Analytics
+    viewCount: { type: Number, default: 0 },
+    purchaseCount: { type: Number, default: 0 },
+    wishlistCount: { type: Number, default: 0 },
+
+    // Audit Trail
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    createdOn: { type: Date, default: Date.now },
+    updatedOn: { type: Date, default: Date.now }
   },
-  
-  // SEO and Marketing
-  metaTitle: { type: String },
-  metaDescription: { type: String },
-  tags: [{ type: String }],
-  
-  // Inventory and Availability
-  status: { type: String, enum: ['draft', 'active', 'inactive', 'discontinued'], default: 'draft' },
-  inventory: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
-  inStock: { type: Boolean, default: true },
-  stockQuantity: { type: Number, default: 0 },
-  
-  // Business Relations
-  vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
-  retailer: { type: mongoose.Schema.Types.ObjectId, ref: 'retailer' },
-  
-  // Featured and Highlights
-  isFeatured: { type: Boolean, default: false },
-  isHighlighted: { type: Boolean, default: false },
-  isNewArrival: { type: Boolean, default: false },
-  isBestSeller: { type: Boolean, default: false },
-  
-  // Analytics
-  viewCount: { type: Number, default: 0 },
-  purchaseCount: { type: Number, default: 0 },
-  wishlistCount: { type: Number, default: 0 },
-  
-  // Audit Trail
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  createdOn: { type: Date, default: Date.now },
-  updatedOn: { type: Date, default: Date.now }
-},
 
   // Highlight Products
   'highlight-engagement-products': {
@@ -1310,32 +1320,32 @@ const schemas = {
         'Lab Grown Melle Diamond',
         'Jewelry'
       ]
-  ,
-  immutable: true
+      ,
+      immutable: true
     },
     password: { type: String, required: true }, // Vendor's password
-  adminVendorPassword: { type: String, required: false }, // Admin-as-vendor password
-    
+    adminVendorPassword: { type: String, required: false }, // Admin-as-vendor password
+
     // Enhanced documents structure with key-value pairs
     documents: [{
       documentType: { type: String, required: true }, // 'passport', 'pancard', 'businessCard', 'ownerProof', etc.
       documentUrl: { type: String, required: true },
       uploadedAt: { type: Date, default: Date.now },
-      verificationStatus: { 
-        type: String, 
-        enum: ['pending', 'verified', 'rejected'], 
-        default: 'pending' 
+      verificationStatus: {
+        type: String,
+        enum: ['pending', 'verified', 'rejected'],
+        default: 'pending'
       },
       rejectionReason: { type: String }
     }],
-    
+
     // Overall vendor verification status
-    verificationStatus: { 
-      type: String, 
-      enum: ['pending', 'approved', 'rejected'], 
-      default: 'pending' 
+    verificationStatus: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected'],
+      default: 'pending'
     },
-    
+
     // KYC and availability data
     availability: {
       is24x7: { type: Boolean, default: false },
@@ -1346,7 +1356,7 @@ const schemas = {
         isActive: { type: Boolean, default: true }
       }]
     },
-    
+
     // Business details
     businessDetails: {
       gstNumber: { type: String },
@@ -1354,17 +1364,17 @@ const schemas = {
       phoneNumber: { type: String },
       passportNumber: { type: String }
     },
-    
+
     // Admin approval
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },
     rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     rejectedAt: { type: Date },
     rejectionReason: { type: String },
-    
+
     // Profile completion
     profileCompleteness: { type: Number, default: 0 }, // Percentage
-    
+
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
     createdOn: { type: Date, default: Date.now },
@@ -1375,7 +1385,7 @@ const schemas = {
   vendorDiamond: {
     vendorDiamondId: { type: String, unique: true },
     vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor', required: true },
-    
+
     // Diamond details (similar to existing diamond schema)
     diamondId: { type: String, unique: true, required: true },
     stock_id: { type: String, unique: true, required: true },
@@ -1404,12 +1414,12 @@ const schemas = {
     discount: { type: String },
     price: { type: Number },
     price_per_carat: { type: Number },
-    
+
     // Media
     video: { type: String },
     image: { type: String },
     pdf: { type: String },
-    
+
     // Additional details
     mine_of_origin: { type: String },
     canada_mark_eligible: { type: Boolean },
@@ -1418,21 +1428,21 @@ const schemas = {
     markup_price: { type: Number },
     markup_currency: { type: String },
     ReturnDays: { type: Number },
-    
+
     // Vendor specific fields
     vendorPrice: { type: Number }, // Vendor's selling price
     vendorCurrency: { type: String, default: 'USD' },
-    availabilityStatus: { 
-      type: String, 
-      enum: ['available', 'sold', 'on_hold', 'reserved'], 
-      default: 'available' 
+    availabilityStatus: {
+      type: String,
+      enum: ['available', 'sold', 'on_hold', 'reserved'],
+      default: 'available'
     },
-    
+
     // Admin verification
-    verificationStatus: { 
-      type: String, 
-      enum: ['pending', 'approved', 'rejected'], 
-      default: 'pending' 
+    verificationStatus: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected'],
+      default: 'pending'
     },
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     verifiedAt: { type: Date },
@@ -1447,7 +1457,7 @@ const schemas = {
   },
 
   //--Add Product Catagory--//
-  product :{
+  product: {
     productId: { type: String },
     name: { type: String, required: true }, // Name of the product
     description: { type: String }, // Description of the product
@@ -1526,28 +1536,28 @@ const schemas = {
     buttonText: { type: String }, // Text for the button
     buttonUrl: { type: String }, // URL to redirect when the button is clicked
     desktophotspots: {
-        type: [
-          {
-            productName: { type: String },
-            productPrice: { type: String },
-            productUrl: { type: String },
-            x: { type: Number, required: true },
-            y: { type: Number, required: true }
-          }
-        ],
-       
-      },
+      type: [
+        {
+          productName: { type: String },
+          productPrice: { type: String },
+          productUrl: { type: String },
+          x: { type: Number, required: true },
+          y: { type: Number, required: true }
+        }
+      ],
+
+    },
     mobilehotspots: {
-        type: [
-          {
-        
-            productUrl: { type: String },
-            x: { type: Number, required: true },
-            y: { type: Number, required: true }
-          }
-        ],
- 
-      },
+      type: [
+        {
+
+          productUrl: { type: String },
+          x: { type: Number, required: true },
+          y: { type: Number, required: true }
+        }
+      ],
+
+    },
     isActive: { type: Boolean, default: true },
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -1598,7 +1608,7 @@ const schemas = {
     status: { type: Boolean, default: true }, // Active or Inactive
 
     // Category-wise like 'Engagement Rings', etc.
-    discountCategory: { type: String, enum: ['Engagement Rings', 'Wedding Bands','Earrings','Bracelet','Pendant','Diamond'] },
+    discountCategory: { type: String, enum: ['Engagement Rings', 'Wedding Bands', 'Earrings', 'Bracelet', 'Pendant', 'Diamond'] },
 
     // Allow for all or selected products
     allowThisDiscount: {
@@ -1653,7 +1663,7 @@ const schemas = {
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
   },
   coupon: {
-  
+
     couponId: { type: String },
     couponName: { type: String },
     couponCode: { type: String },
@@ -1662,8 +1672,8 @@ const schemas = {
       start: { type: Date },
       end: { type: Date }
     },
-     discountType: { type: String, enum: ['Percentage', 'Flat'] },
-   
+    discountType: { type: String, enum: ['Percentage', 'Flat'] },
+
     discountValue: { type: Number },
     // allowThisCoupon
     categoryWise: { type: Boolean },
@@ -1672,15 +1682,15 @@ const schemas = {
       {
         categoryName: { type: String }, // Reference to the product category name
       }
-    
+
     ], // Reference to the product category ex: 'Engagement Rings', 'Wedding Rings'..
     selectedProducts: [
       {
-        selectedProductIds : { type: mongoose.Schema.Types.ObjectId, ref: 'jewelry'},
-       
+        selectedProductIds: { type: mongoose.Schema.Types.ObjectId, ref: 'jewelry' },
+
       }
     ],
-    
+
     couponImage: { type: String }, // Image URL or path
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false }
@@ -1764,17 +1774,17 @@ const schemas = {
     content: { type: String }, // main blog content
     blogImage: { type: String },
     hotspots: {
-        type: [
-          {
-            productName: { type: String },
-            productPrice: { type: String },
-            productUrl: { type: String },
-            x: { type: Number, required: true },
-            y: { type: Number, required: true }
-          }
-        ],
-        default: undefined //
-      },
+      type: [
+        {
+          productName: { type: String },
+          productPrice: { type: String },
+          productUrl: { type: String },
+          x: { type: Number, required: true },
+          y: { type: Number, required: true }
+        }
+      ],
+      default: undefined //
+    },
     blogdescription: { type: String }, // Description for the blog
     isActive: { type: Boolean, default: true },
     createdOn: { type: Date }, // Timestamp of submission
@@ -2003,7 +2013,7 @@ const schemas = {
     newsletterId: { type: String },
     email: { type: String, unique: true }
   },
- 
+
 
   // --- Marketing ---
   promotionalStrip: {
@@ -2086,7 +2096,7 @@ const schemas = {
   //   allowThisCoupon: { type: Boolean },
   //   categoryWise: { type: Boolean },
   //   productWise: { type: Boolean },
-    
+
   //   options: [{ type: String }], // Selected options or product variants
   //   couponImage: { type: String } // Image URL or path
   // },
@@ -2148,7 +2158,7 @@ const schemas = {
     },
     isDeleted: { type: Boolean, default: false }
   },
- 
+
   pricemanagement: {
     pricemanagementId: { type: String },
     exchangerates: [
@@ -2221,7 +2231,7 @@ const schemas = {
       customJewelry: { type: Boolean }
     },
 
-    diamondType: { type: String, enum: ['Natural', 'Lab', 'Both','None'] },
+    diamondType: { type: String, enum: ['Natural', 'Lab', 'Both', 'None'] },
 
     pricingMode: {
       autoPricing: { type: Boolean },
@@ -2246,10 +2256,10 @@ const schemas = {
       otherDiamondsId: { type: String },
       shape: { type: String }, // e.g., Round, Oval, etc.
       size: { type: Number }, // Carat size
-      diamondcount : { type: Number }, // Number of diamonds
+      diamondcount: { type: Number }, // Number of diamonds
       color: { type: String }, // lc variations and dr variations anme
+    },
   },
-},
   collection: {
     collectionId: { type: String },
     name: { type: String },
@@ -2267,7 +2277,7 @@ const schemas = {
   //   sizeRange: { type: String }, // e.g., "0.8mm to 1.25mm"
   //   minimumQuantity: { type: Number, default: 0 }, // Minimum quantity (0 or 1)
   //   maximumQuantity: { type: Number }, // Optional maximum quantity
-    
+
   //   // Default pricing structure
   //   defaultPricing: {
   //     pricePerCarat: {
@@ -2279,7 +2289,7 @@ const schemas = {
   //       lab: { type: Number, default: 0 }
   //     }
   //   },
-    
+
   //   // Available diamond sizes in this group
   //   availableSizes: [{
   //     variable: { type: String, required: true }, // e.g., "0.8mm", "0.9mm", "1mm"
@@ -2289,11 +2299,11 @@ const schemas = {
   //       lab: { type: Number, default: 0 }
   //     }
   //   }],
-    
+
   //   // Status and availability
   //   isActive: { type: Boolean, default: true },
   //   isDeleted: { type: Boolean, default: false },
-    
+
   //   // Audit trail
   //   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   //   updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -2364,21 +2374,21 @@ const schemas = {
     isCheckedOut: { type: Boolean, default: false }, // Flag to prevent reuse after successful payment
     pendingCheckoutSessionId: { type: String }, // Stripe session ID for pending checkout
   },
-   
-//--whishlist--//
- wishlist :{
-  wishlistId: { type: String, required: true, unique: true },
-  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  products: [
-    {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Product', // Adjust this to your product model name
-    }
-  ],
-  createdOn: { type: Date, default: Date.now },
-  updatedOn: { type: Date },
-  isDeleted: { type: Boolean, default: false }
- },
+
+  //--whishlist--//
+  wishlist: {
+    wishlistId: { type: String, required: true, unique: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    products: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Product', // Adjust this to your product model name
+      }
+    ],
+    createdOn: { type: Date, default: Date.now },
+    updatedOn: { type: Date },
+    isDeleted: { type: Boolean, default: false }
+  },
 
   _imageFields: {
     blog: {
@@ -2404,7 +2414,7 @@ const schemas = {
       shapeWithColorurl: 'multiple', // URL for color& cut variations(g,h,i,j,k)
       shapecuturl: 'multiple', //excelent,verygood etc
       shapeMeasurementurl: 'multiple', // e.g front view ,side view
-        /// Image field
+      /// Image field
       EX: 'single',
       F: 'single',
       G: 'single',
@@ -2418,8 +2428,8 @@ const schemas = {
       VG: 'single',
       image: 'single',
       image2: 'single',
-      diamond_front_image : 'single',
-      diamond_side_image : 'single',
+      diamond_front_image: 'single',
+      diamond_side_image: 'single',
 
     },
     shapegemstoneLC: {
@@ -2466,39 +2476,39 @@ const schemas = {
       desktopImage: 'single',
       mobileImage: 'single'
     },
-    retailer : {
-       identityproofUrl: 'single', // URL for identity proof
+    retailer: {
+      identityproofUrl: 'single', // URL for identity proof
       companylicenceUrl: 'single' // URL for company license
     },
-  order :{ 
-    'progress.confirmed.confirmedImages': 'multiple',
-    'progress.manufacturing.manufacturingImages': 'multiple',
-    'progress.qualityAssurance.qualityAssuranceImages': 'multiple',
-    'progress.outForDelivery.outForDeliveryImages': 'multiple'
-  },
-  coupon: {
-    couponImage: 'single' // Image URL or path for the coupon
-  },
-  jewelry: {
-    // Main product images
-    'images.oval': 'multiple',
-    'images.round': 'multiple', 
-    'images.pear': 'multiple',
-    'images.princess': 'multiple',
-    'images.emerald': 'multiple',
-    'images.asscher': 'multiple',
-    'images.marquise': 'multiple',
-    'images.radiant': 'multiple',
-    'images.cushion': 'multiple',
-    'images.heart': 'multiple',
-    // Variation images by metal and color
-    'variationImages': 'multiple',
-    // Lifestyle and detail images
-    'lifestyleImages': 'multiple',
-    'detailImages': 'multiple',
-    // Thumbnail for listings
-    'thumbnailImage': 'single'
-  }
+    order: {
+      'progress.confirmed.confirmedImages': 'multiple',
+      'progress.manufacturing.manufacturingImages': 'multiple',
+      'progress.qualityAssurance.qualityAssuranceImages': 'multiple',
+      'progress.outForDelivery.outForDeliveryImages': 'multiple'
+    },
+    coupon: {
+      couponImage: 'single' // Image URL or path for the coupon
+    },
+    jewelry: {
+      // Main product images
+      'images.oval': 'multiple',
+      'images.round': 'multiple',
+      'images.pear': 'multiple',
+      'images.princess': 'multiple',
+      'images.emerald': 'multiple',
+      'images.asscher': 'multiple',
+      'images.marquise': 'multiple',
+      'images.radiant': 'multiple',
+      'images.cushion': 'multiple',
+      'images.heart': 'multiple',
+      // Variation images by metal and color
+      'variationImages': 'multiple',
+      // Lifestyle and detail images
+      'lifestyleImages': 'multiple',
+      'detailImages': 'multiple',
+      // Thumbnail for listings
+      'thumbnailImage': 'single'
+    }
   },
 
 
