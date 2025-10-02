@@ -1046,16 +1046,15 @@ const schemas = {
         size: { type: String },
         caratWeight: { type: Number },
         costNatural: { type: Number },
-        costLab: { type: Number }
+        costLab: { type: Number },
+           
+        metalPricing: [{
+          metal: { type: String },          // e.g., "14K", "18K", "Platinum"
+          priceNatural: { type: Number },   // Final price for natural diamond
+          priceLab: { type: Number }        // Final price for lab diamond
+        }]
       }],
-      metalPricing: [{
-        metal: {
-          name: { type: String } // e.g., "14K", "18K", "Platinum"
-        },
-
-        // Final Price (quick filter)
-        price: { type: Number, default: 0 },
-      }],
+    
     },
 
     // Pricing Structure
