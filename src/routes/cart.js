@@ -249,21 +249,20 @@ router.post("/add", async (req, res) => {
     }
 
     cart.updatedOn = new Date();
-    await cart.save();
-    
-    // Return cart with summary and sessionId
-    const cartSummary = await calculateCartSummary(cart);
-    
-    res.json({ 
-      success: true,
-      message: "Item added to cart", 
-      sessionId, // Include sessionId in the response
-      totalItems: cartSummary.totalItems, // Total quantity of all items at root level
-      cart: {
-        ...cart.toObject(),
-        summary: cartSummary
-      }
-    });
+      await cart.save();
+      // Reload cart from DB to ensure latest data
+      const freshCart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+      const cartSummary = await calculateCartSummary(freshCart);
+      res.json({ 
+        success: true,
+        message: "Item added to cart", 
+        sessionId, // Include sessionId in the response
+        totalItems: cartSummary.totalItems, // Total quantity of all items at root level
+        cart: {
+          ...freshCart.toObject(),
+          summary: cartSummary
+        }
+      });
   } catch (err) {
     console.error("Cart add error:", err);
     if (err.name === 'ValidationError') {
