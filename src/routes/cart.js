@@ -224,15 +224,21 @@ router.post("/add", async (req, res) => {
       });
     }
 
-    // Check if item already exists in cart
+    // Check if item already exists in cart - merge duplicate items
     const existingItem = cart.items.find(item => item.productId.toString() === productId);
     
     if (existingItem) {
+      // If item already exists, increase quantity instead of adding new item
       existingItem.quantity += quantity;
       if (engravingOptions) {
         existingItem.engravingOptions = engravingOptions; // Update engraving options if provided
       }
+      // Update price if provided
+      if (price) {
+        existingItem.priceAtTime = price;
+      }
     } else {
+      // Add new item to cart
       cart.items.push({
         productId,
         quantity,
@@ -252,6 +258,7 @@ router.post("/add", async (req, res) => {
       success: true,
       message: "Item added to cart", 
       sessionId, // Include sessionId in the response
+      totalItems: cartSummary.totalItems, // Total quantity of all items at root level
       cart: {
         ...cart.toObject(),
         summary: cartSummary
@@ -272,13 +279,13 @@ router.post("/add", async (req, res) => {
 // Helper function to calculate cart summary
 async function calculateCartSummary(cart) {
   let subtotal = 0;
-  let itemCount = 0;
+  let totalItems = 0; // Sum of all quantities
   
   for (const item of cart.items) {
     const product = await Product.findById(item.productId);
     if (product) {
       subtotal += product.price * item.quantity;
-      itemCount += item.quantity;
+      totalItems += item.quantity; // Add quantity to total items count
     }
   }
   
@@ -304,8 +311,9 @@ async function calculateCartSummary(cart) {
     subtotal,
     discountAmount,
     total,
-    itemCount,
-    hasItems: itemCount > 0
+    itemCount: cart.items.length, // Number of unique products
+    totalItems, // Total quantity of all items
+    hasItems: totalItems > 0
   };
 }
 
@@ -440,6 +448,7 @@ router.get("/:userId", async (req, res) => {
     if (!cart) {
       return res.json({ 
         success: true,
+        totalItems: 0, // No items in empty cart
         cart: {
           items: [],
           coupon: null,
@@ -451,12 +460,14 @@ router.get("/:userId", async (req, res) => {
 
     // Calculate totals
     let subtotal = 0;
+    let totalItems = 0; // Sum of all item quantities
     const validItems = [];
 
     for (const item of cart.items) {
       if (item.productId) {
         const itemTotal = item.productId.price * item.quantity;
         subtotal += itemTotal;
+        totalItems += item.quantity; // Add quantity to total count
         validItems.push({
           ...item.toObject(),
           itemTotal,
@@ -495,6 +506,7 @@ router.get("/:userId", async (req, res) => {
 
     res.json({ 
       success: true,
+      totalItems, // Total quantity at root level
       cart: {
         ...cart.toObject(),
         items: validItems,
@@ -502,8 +514,9 @@ router.get("/:userId", async (req, res) => {
           subtotal,
           discountAmount,
           total,
-          itemCount: validItems.length,
-          hasItems: validItems.length > 0
+          itemCount: validItems.length, // Number of unique products
+          totalItems, // Total quantity of all items
+          hasItems: totalItems > 0
         }
       }
     });
@@ -537,6 +550,7 @@ router.get("/session/:sessionId", async (req, res) => {
     if (!cart) {
       return res.json({ 
         success: true,
+        totalItems: 0, // No items in empty cart
         cart: {
           items: [],
           coupon: null,
@@ -551,6 +565,7 @@ router.get("/session/:sessionId", async (req, res) => {
 
     res.json({ 
       success: true,
+      totalItems: summary.totalItems, // Total quantity at root level
       cart: {
         ...cart.toObject(),
         summary
