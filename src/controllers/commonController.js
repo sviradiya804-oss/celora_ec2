@@ -139,9 +139,8 @@ exports.insert = async (req, res, next) => {
         // Use optimized upload for jewelry (handles 70-80+ images efficiently)
         if (indexName === 'jewelry') {
           const uploadOptions = {
-            compressionQuality: 85, // High quality for jewelry images
-            maxWidth: 2500, // Max width for jewelry images
-            maxHeight: 2500
+            compress: false, // NO COMPRESSION - maintains original quality
+            batchSize: 10 // Process 10 files at a time for speed
           };
 
           const uploadedFileMap = await uploadFilesByFieldName(
@@ -154,7 +153,7 @@ exports.insert = async (req, res, next) => {
           Object.assign(data, uploadedFileMap);
           
           const endTime = Date.now();
-          console.log(`Jewelry upload completed: ${req.files.length} files in ${(endTime - startTime) / 1000}s`);
+          console.log(`Jewelry upload completed: ${req.files.length} files in ${(endTime - startTime) / 1000}s (Full Quality - No Compression)`);
         } else {
           // Standard upload for other entities
           const uploadPromises = [];

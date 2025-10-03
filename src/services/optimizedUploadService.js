@@ -56,20 +56,26 @@ async function compressImage(buffer, options = {}) {
 }
 
 /**
- * Process and upload a single file with compression
+ * Process and upload a single file (without compression to maintain quality)
  * @param {Object} file - Multer file object
  * @param {String} containerName - Azure container name
- * @param {Object} compressionOptions - Compression settings
+ * @param {Object} options - Upload settings
  * @returns {Promise<String>} - Uploaded file URL
  */
-async function processAndUploadFile(file, containerName, compressionOptions = {}) {
+async function processAndUploadFile(file, containerName, options = {}) {
   try {
-    // Compress the image
-    const compressedBuffer = await compressImage(file.buffer, compressionOptions);
+    const { compress = false, compressionOptions = {} } = options;
     
-    // Upload to Azure
+    let bufferToUpload = file.buffer;
+    
+    // Only compress if explicitly requested
+    if (compress) {
+      bufferToUpload = await compressImage(file.buffer, compressionOptions);
+    }
+    
+    // Upload to Azure (original or compressed based on settings)
     const imageUrl = await uploadToAzureBlob(
-      compressedBuffer,
+      bufferToUpload,
       file.originalname,
       containerName
     );
@@ -84,6 +90,7 @@ async function processAndUploadFile(file, containerName, compressionOptions = {}
 /**
  * Upload multiple files in parallel with optimized batching
  * Processes files in batches to prevent overwhelming the system
+ * NO COMPRESSION - maintains original quality
  * @param {Array} files - Array of multer file objects
  * @param {String} containerName - Azure container name
  * @param {Object} options - Upload options
@@ -92,7 +99,8 @@ async function processAndUploadFile(file, containerName, compressionOptions = {}
 async function uploadMultipleFilesOptimized(files, containerName, options = {}) {
   const {
     batchSize = 10, // Process 10 files at a time
-    compressionQuality = 80,
+    compress = false, // Disabled by default to maintain quality
+    compressionQuality = 85,
     maxWidth = 2000,
     maxHeight = 2000
   } = options;
@@ -101,16 +109,19 @@ async function uploadMultipleFilesOptimized(files, containerName, options = {}) 
     return [];
   }
 
-  const compressionOptions = {
-    quality: compressionQuality,
-    width: maxWidth,
-    height: maxHeight
+  const uploadOptions = {
+    compress,
+    compressionOptions: compress ? {
+      quality: compressionQuality,
+      width: maxWidth,
+      height: maxHeight
+    } : {}
   };
 
   const results = [];
   const totalBatches = Math.ceil(files.length / batchSize);
 
-  console.log(`Processing ${files.length} files in ${totalBatches} batches (${batchSize} files per batch)`);
+  console.log(`Processing ${files.length} files in ${totalBatches} batches (${batchSize} files per batch) - Compression: ${compress ? 'ON' : 'OFF (Full Quality)'}`);
 
   // Process files in batches
   for (let i = 0; i < files.length; i += batchSize) {
@@ -120,7 +131,7 @@ async function uploadMultipleFilesOptimized(files, containerName, options = {}) 
     console.log(`Processing batch ${batchNumber}/${totalBatches} (${batch.length} files)`);
     
     const batchPromises = batch.map(file => 
-      processAndUploadFile(file, containerName, compressionOptions)
+      processAndUploadFile(file, containerName, uploadOptions)
     );
 
     try {
@@ -138,6 +149,7 @@ async function uploadMultipleFilesOptimized(files, containerName, options = {}) 
 
 /**
  * Upload files organized by field names (for jewelry with multiple image types)
+ * NO COMPRESSION - maintains original quality
  * @param {Array} files - Array of multer file objects
  * @param {Object} fieldMapping - Map of field names to their types (single/multiple)
  * @param {String} containerName - Azure container name
@@ -146,7 +158,8 @@ async function uploadMultipleFilesOptimized(files, containerName, options = {}) 
  */
 async function uploadFilesByFieldName(files, fieldMapping, containerName, options = {}) {
   const {
-    compressionQuality = 80,
+    compress = false, // Disabled by default to maintain quality
+    compressionQuality = 85,
     maxWidth = 2000,
     maxHeight = 2000
   } = options;
@@ -154,10 +167,13 @@ async function uploadFilesByFieldName(files, fieldMapping, containerName, option
   const uploadedFileMap = {};
   const uploadPromises = [];
 
-  const compressionOptions = {
-    quality: compressionQuality,
-    width: maxWidth,
-    height: maxHeight
+  const uploadOptions = {
+    compress,
+    compressionOptions: compress ? {
+      quality: compressionQuality,
+      width: maxWidth,
+      height: maxHeight
+    } : {}
   };
 
   for (const file of files) {
@@ -169,7 +185,7 @@ async function uploadFilesByFieldName(files, fieldMapping, containerName, option
       continue;
     }
 
-    const promise = processAndUploadFile(file, containerName, compressionOptions)
+    const promise = processAndUploadFile(file, containerName, uploadOptions)
       .then((imageUrl) => {
         if (fieldType === 'single') {
           uploadedFileMap[fieldName] = imageUrl;
