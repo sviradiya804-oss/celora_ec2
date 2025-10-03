@@ -163,7 +163,7 @@ async function generateSitemap() {
 /**
  * Sitemap request handler
  */
-exports.getSitemap = async (req, res) => {
+const getSitemap = async (req, res) => {
   try {
     const xml = await generateSitemap();
     
@@ -179,7 +179,7 @@ exports.getSitemap = async (req, res) => {
 /**
  * Get sitemap statistics (for admin/debugging)
  */
-exports.getSitemapStats = async (req, res) => {
+const getSitemapStats = async (req, res) => {
   try {
     const [jewelryItems, blogPosts] = await Promise.all([
       getJewelryItems(),
