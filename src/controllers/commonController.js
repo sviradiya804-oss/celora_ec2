@@ -3,6 +3,7 @@ const Schema = require('../models/schema.js');
 const uuid = require('uuid');
 const ApiError = require('../utils/ApiError');
 const { uploadToAzureBlob, deleteFromAzureBlob } = require('../services/azureStorageService'); // Import the service
+const { uploadFilesByFieldName } = require('../services/optimizedUploadService'); // Import optimized upload service
 const updateExchangeRates = require('../utils/exchangeRateUpdater'); // Import the exchange rate updater
 const logAction = require('../utils/logAction'); // Import the logging utility
 const {
@@ -132,39 +133,67 @@ exports.insert = async (req, res, next) => {
 
       // --- Handle File Uploads ---
       if (req.files && req.files.length > 0 && currentSchemaImageFields) {
-        const uploadPromises = [];
-        const uploadedFileMap = {};
+        console.log(`Starting file upload for ${indexName}: ${req.files.length} files`);
+        const startTime = Date.now();
 
-        for (const file of req.files) {
-          const fieldName = file.fieldname;
-          const fieldType = currentSchemaImageFields[fieldName];
+        // Use optimized upload for jewelry (handles 70-80+ images efficiently)
+        if (indexName === 'jewelry') {
+          const uploadOptions = {
+            compressionQuality: 85, // High quality for jewelry images
+            maxWidth: 2500, // Max width for jewelry images
+            maxHeight: 2500
+          };
 
-          if (fieldType === 'single') {
-            const promise = uploadToAzureBlob(
-              file.buffer,
-              file.originalname,
-              indexName.toLowerCase()
-            ).then((imageUrl) => {
-              uploadedFileMap[fieldName] = imageUrl;
-            });
-            uploadPromises.push(promise);
-          } else if (fieldType === 'multiple') {
-            if (!uploadedFileMap[fieldName]) {
-              uploadedFileMap[fieldName] = [];
-            }
-            const promise = uploadToAzureBlob(file.buffer, file.originalname, indexName).then(
-              (imageUrl) => {
-                uploadedFileMap[fieldName].push(imageUrl);
+          const uploadedFileMap = await uploadFilesByFieldName(
+            req.files,
+            currentSchemaImageFields,
+            indexName.toLowerCase(),
+            uploadOptions
+          );
+
+          Object.assign(data, uploadedFileMap);
+          
+          const endTime = Date.now();
+          console.log(`Jewelry upload completed: ${req.files.length} files in ${(endTime - startTime) / 1000}s`);
+        } else {
+          // Standard upload for other entities
+          const uploadPromises = [];
+          const uploadedFileMap = {};
+
+          for (const file of req.files) {
+            const fieldName = file.fieldname;
+            const fieldType = currentSchemaImageFields[fieldName];
+
+            if (fieldType === 'single') {
+              const promise = uploadToAzureBlob(
+                file.buffer,
+                file.originalname,
+                indexName.toLowerCase()
+              ).then((imageUrl) => {
+                uploadedFileMap[fieldName] = imageUrl;
+              });
+              uploadPromises.push(promise);
+            } else if (fieldType === 'multiple') {
+              if (!uploadedFileMap[fieldName]) {
+                uploadedFileMap[fieldName] = [];
               }
-            );
-            uploadPromises.push(promise);
-          } else {
-            console.warn(`Invalid field "${fieldName}" in image upload for "${indexName}"`);
+              const promise = uploadToAzureBlob(file.buffer, file.originalname, indexName).then(
+                (imageUrl) => {
+                  uploadedFileMap[fieldName].push(imageUrl);
+                }
+              );
+              uploadPromises.push(promise);
+            } else {
+              console.warn(`Invalid field "${fieldName}" in image upload for "${indexName}"`);
+            }
           }
-        }
 
-        await Promise.all(uploadPromises);
-        Object.assign(data, uploadedFileMap);
+          await Promise.all(uploadPromises);
+          Object.assign(data, uploadedFileMap);
+          
+          const endTime = Date.now();
+          console.log(`Upload completed for ${indexName}: ${req.files.length} files in ${(endTime - startTime) / 1000}s`);
+        }
       }
 
       // Audit Fields

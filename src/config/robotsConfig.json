@@ -1,5 +1,5 @@
 {
-  "sitemap": "https://www.celorajewelry.com/sitemap.xml",
+  "sitemap": "https://celorajewelry.com/sitemap.xml",
   "disallow": [
     "/admin",
     "/cart",
@@ -9,7 +9,13 @@
     "/private"
   ],
   "allow": [
-    "/products",
-    "/categories"
+    "/jewelry",
+    "/blog",
+    "/engagement-rings",
+    "/wedding-bands",
+    "/pendants",
+    "/earrings",
+    "/bracelets",
+    "/shop"
   ]
 }
