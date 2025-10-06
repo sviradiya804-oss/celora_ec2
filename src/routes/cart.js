@@ -188,6 +188,9 @@ router.post("/add", async (req, res) => {
       }
     }
 
+    // Remember whether client provided a sessionId
+    const clientProvidedSession = !!req.body.sessionId;
+
     // Generate sessionId if not provided
     if (!sessionId) {
       sessionId = require('uuid').v4();
@@ -204,11 +207,30 @@ router.post("/add", async (req, res) => {
       return res.status(404).json({ error: "Product not found" });
     }
 
-    // Find or create cart
-    let cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    // Find an existing active cart. Prefer matching by sessionId when provided by client,
+    // but fall back to matching by userId so repeated adds by the same user merge into the
+    // same cart even if a sessionId wasn't provided or a new session was generated.
+    let cart = null;
+
+    if (clientProvidedSession) {
+      // If client supplied a sessionId, try to find by either that session or the userId.
+      cart = await Cart.findOne({ isCheckedOut: false, $or: [{ sessionId }, { userId }] });
+      // If we found a cart for the user (but with a different sessionId), adopt that cart's sessionId
+      if (cart && cart.sessionId && cart.sessionId !== sessionId) {
+        sessionId = cart.sessionId;
+      }
+    } else {
+      // No sessionId from client: prefer an existing cart for this user
+      cart = await Cart.findOne({ userId, isCheckedOut: false });
+      if (cart) {
+        // adopt the existing cart's sessionId so future calls include the same session
+        sessionId = cart.sessionId;
+      }
+    }
+
     if (!cart) {
-      cart = new Cart({ 
-        sessionId, 
+      cart = new Cart({
+        sessionId,
         userId, // Explicitly set userId
         items: [],
         cartId: require('uuid').v1()
