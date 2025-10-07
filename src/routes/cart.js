@@ -68,8 +68,12 @@ async function autoApplyCategoryCoupons(cart, ProductModel) {
       if (isValid.valid) {
         cart.coupon = {
           code: coupon.couponCode,
-          discountAmount: 0 // Will be calculated in checkout
+          discountType: coupon.discountType,
+          discountValue: coupon.discountValue,
+          discountAmount: 0, // Will be calculated in checkout
+          couponId: coupon._id
         };
+        await cart.save(); // Save the cart with the applied coupon
         console.log(`Auto-applied category coupon: ${coupon.couponCode}`);
         break; // Apply only one coupon
       }
@@ -303,10 +307,18 @@ async function calculateCartSummary(cart) {
   let totalItems = 0; // Sum of all quantities
   
   for (const item of cart.items) {
-    const product = await Product.findById(item.productId);
-    if (product) {
-      subtotal += product.price * item.quantity;
-      totalItems += item.quantity; // Add quantity to total items count
+    // First try to use priceAtTime if available
+    if (item.priceAtTime) {
+      subtotal += item.priceAtTime * item.quantity;
+      totalItems += item.quantity;
+    } else {
+      // Fallback to looking up product
+      const product = await Jewelry.findById(item.productId);
+      if (product) {
+        const itemPrice = product.price;
+        subtotal += itemPrice * item.quantity;
+        totalItems += item.quantity;
+      }
     }
   }
   
@@ -962,12 +974,27 @@ router.get("/customer-info/:userId", async (req, res) => {
 // Checkout (creates Stripe session)
 router.post("/checkout", async (req, res) => {
   try {
-    const { sessionId, userId } = req.body;
+    const { sessionId, userId, shippingDetails } = req.body;
 
     if (!sessionId || !userId) {
       return res.status(400).json({ error: "SessionId and userId are required" });
     }
     console.log(userId, sessionId);
+    
+    // Parse shipping details if provided
+    let parsedShippingDetails = null;
+    if (shippingDetails) {
+      parsedShippingDetails = {
+        estimatedDeliveryDays: shippingDetails.estimatedDeliveryDays || 5,
+        deliveryDateRange: {
+          start: shippingDetails.deliveryDateStart ? new Date(shippingDetails.deliveryDateStart) : null,
+          end: shippingDetails.deliveryDateEnd ? new Date(shippingDetails.deliveryDateEnd) : null
+        },
+        shippingMethod: shippingDetails.shippingMethod || 'Standard',
+        shippingCost: shippingDetails.shippingCost || 0
+      };
+      console.log("Parsed shipping details:", parsedShippingDetails);
+    }
 
     // Find cart and populate customer data
     const cart = await Cart.findOne({ 
@@ -1003,73 +1030,151 @@ router.post("/checkout", async (req, res) => {
       console.log("No coupon applied, checking for auto-apply...");
       await autoApplyCategoryCoupons(cart, Product);
       
-      // Re-check cart after auto-apply
-      if (cart.coupon) {
+      // Re-check cart after auto-apply and reload from DB to get updated coupon
+      const updatedCart = await Cart.findById(cart._id);
+      if (updatedCart && updatedCart.coupon && updatedCart.coupon.code) {
+        cart.coupon = updatedCart.coupon;
         console.log("Auto-applied coupon:", cart.coupon);
       } else {
         console.log("No coupons auto-applied");
       }
     }
 
-    // Validate and update cart items with current prices
+    // Validate and update cart items with current prices (including variant pricing)
     const updatedItems = [];
     let subtotalAmount = 0;
 
     for (let item of cart.items) {
-      const product = await Product.findById(item.productId);
+      const product = await Jewelry.findById(item.productId);
       if (!product) {
         return res.status(400).json({ 
           error: `Product not found: ${item.productId}` 
         });
       }
-
-      // Update price to current price
-      item.priceAtTime = product.price;
-      const itemTotal = product.price * item.quantity;
-      subtotalAmount += itemTotal;
-
-      // Validate product price before creating Stripe line item
-      if (!product.price || isNaN(product.price) || product.price <= 0) {
-        console.error("Invalid product price:", product.price, "for product:", product._id);
+      console.log(item)
+      console.log("Processing cart item:", { product}); 
+      
+      // Calculate price based on selected variant (metal detail) or use existing priceAtTime
+      let finalPrice = item.priceAtTime || product.price; // Use priceAtTime first, then base price
+      
+      // Only recalculate if product price exists and we want to update based on variant
+      if (product.price) {
+        // Check if metaldetail is selected in the variant
+        if (item.selectedVariant && 
+            item.selectedVariant.selectedOptions && 
+            item.selectedVariant.selectedOptions.metaldetail) {
+          
+          const selectedMetalId = item.selectedVariant.selectedOptions.metaldetail;
+          console.log("Selected metal ID:", selectedMetalId);
+          
+          // Find the metal in availableMetals to get variant-specific pricing
+          if (product.availableMetals && product.availableMetals.length > 0) {
+            const selectedMetal = product.availableMetals.find(m => 
+              m.metal && m.metal.toString() === selectedMetalId.toString()
+            );
+            
+            if (selectedMetal) {
+              console.log("Found selected metal variant:", selectedMetal);
+              // If metal variant has custom pricing, use it
+              // Otherwise calculate based on metal weight and metal rate
+              if (selectedMetal.price) {
+                finalPrice = selectedMetal.price;
+                console.log("Using variant-specific price:", finalPrice);
+              } else if (product.metalWeight && product.metalWeight.weight) {
+                // Calculate price based on metal weight * metal rate
+                // This would require fetching metal rates from metaldetail collection
+                // For now, using base price as fallback
+                console.log("Metal weight found, using product price:", product.price);
+                finalPrice = product.price;
+              }
+            }
+          }
+        }
+      } else {
+        console.log("Product has no price, using priceAtTime from cart:", finalPrice);
+      }
+      
+      // Validate we have a valid price
+      if (!finalPrice || isNaN(finalPrice) || finalPrice <= 0) {
+        console.error("No valid price available for product:", product._id);
         return res.status(400).json({ 
-          error: `Invalid price for product: ${product.title || product._id}. Price: ${product.price}` 
+          error: `Invalid price for product: ${product.title || product._id}. Please contact support.` 
         });
       }
+      
+      // Update price to calculated variant price
+      item.priceAtTime = finalPrice;
+      const itemTotal = finalPrice * item.quantity;
+      subtotalAmount += itemTotal;
 
       // Enhanced product data for Stripe checkout
-      const productName = product.title || product.name || "Jewelry Product";
+      let productName = product.title || product.name || "Jewelry Product";
+      
       const productDescription = buildProductDescription(product, item);
       console.log("Here is the Product " ,product);
-      const productImages = getProductImages(product);
+      
+      // Get variant-specific images based on selected metal
+      const productImages = getProductImages(product, item.selectedVariant);
       
       // Ensure unit_amount is a valid positive integer (in cents)
-      const unitAmount = Math.round(Number(product.price) * 100);
+      const unitAmount = Math.round(Number(finalPrice) * 100);
       
       if (isNaN(unitAmount) || unitAmount <= 0) {
-        console.error("Invalid unit amount calculated:", unitAmount, "from price:", product.price);
+        console.error("Invalid unit amount calculated:", unitAmount, "from price:", finalPrice);
         return res.status(400).json({ 
           error: `Cannot calculate valid price for product: ${productName}` 
         });
       }
       
+      // Build engraving metadata string
+      let engravingInfo = 'none';
+      let engravingText = null;
+      let engravingFont = null;
+      let engravingPosition = null;
+      
+      if (item.engravingOptions?.engravingText) {
+        engravingText = item.engravingOptions.engravingText;
+        engravingFont = item.engravingOptions.font || 'default';
+        engravingInfo = `${engravingText} (${engravingFont} font)`;
+      } else if (item.selectedVariant?.selectedOptions?.engraving?.text) {
+        const eng = item.selectedVariant.selectedOptions.engraving;
+        engravingText = eng.text;
+        engravingFont = eng.font || 'default';
+        engravingPosition = eng.position || 'standard';
+        engravingInfo = `${engravingText} (${engravingFont} font, ${engravingPosition} position)`;
+      }
+      
+      // Add main product to Stripe line items
       updatedItems.push({
         price_data: {
           currency: "usd",
           product_data: {
             name: productName,
             description: productDescription,
-            images: productImages || [], // Product images for Stripe checkout
+            images: productImages || [], // Variant-specific product images for Stripe checkout
             metadata: {
               productId: product._id.toString(),
-              category: product.category || "Jewelry",
-              variant: item.selectedVariant || "Standard",
-              sku: product.sku || product._id.toString()
+              category: (product.category && product.category.value) ? product.category.value : (typeof product.category === 'string' ? product.category : "Jewelry"),
+              variant: typeof item.selectedVariant === 'string' ? item.selectedVariant : JSON.stringify(item.selectedVariant || {}),
+              sku: product.sku || product._id.toString(),
+              engraving: engravingInfo,
+              metalType: item.selectedVariant?.customizations?.metalType || item.customizations?.metalType || 'Not specified',
+              ringSize: item.selectedVariant?.selectedOptions?.ringsize || 'Not specified'
             }
           },
           unit_amount: unitAmount, // Already validated positive integer in cents
         },
         quantity: item.quantity,
       });
+
+      // Add engraving as a SEPARATE line item if engraving exists and has a cost
+      // Note: Engraving is FREE, so we include it in the product description instead of a separate line item
+      // Stripe doesn't allow $0 line items
+      if (engravingText) {
+        console.log(`Engraving detected: "${engravingText}" - Complimentary (FREE)`);
+        // Engraving details are already in product description and metadata
+        // No additional cost or line item needed
+      }
     }
 
     let totalAmount = subtotalAmount;
@@ -1246,7 +1351,7 @@ router.post("/checkout", async (req, res) => {
     
     // Create enhanced Stripe checkout session with customer pre-filling
     const sessionConfig = {
-      payment_method_types: ["card"],
+      payment_method_types: ["card", "affirm"], // Add Affirm payment option
       line_items: updatedItems,
       mode: "payment",
       success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
@@ -1437,13 +1542,16 @@ router.post("/checkout", async (req, res) => {
     // Create order record with enhanced data
     const orderProducts = [];
     for (let item of cart.items) {
-      const product = await Product.findById(item.productId);
+      const product = await Jewelry.findById(item.productId);
       if (product) {
+        // Use the priceAtTime that was calculated with variant pricing
+        const itemPrice = item.priceAtTime || product.price;
+        
         orderProducts.push({
           productId: item.productId,
           quantity: item.quantity,
-          type: item.selectedVariant || 'Standard',
-          priceAtTime: product.price, // Use actual product price
+          type: product.type || 'Premade', // Use product type, default to Premade
+          priceAtTime: itemPrice, // Use variant-aware price
           imageUrl: (product.images && product.images.length > 0) ? product.images[0] : null, // Store first image URL
           productDetails: {
             title: product.title || product.name,
@@ -1452,7 +1560,8 @@ router.post("/checkout", async (req, res) => {
             images: product.images || [],
             category: product.category,
             material: product.material,
-            price: product.price
+            price: itemPrice, // Store variant-aware price
+            selectedVariant: item.selectedVariant // Store variant info in productDetails
           }
         });
       }
@@ -1466,6 +1575,11 @@ router.post("/checkout", async (req, res) => {
       subtotal: subtotalAmount,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      shippingDetails: parsedShippingDetails || {
+        estimatedDeliveryDays: 5,
+        shippingMethod: 'Standard',
+        shippingCost: 0
+      },
       paymetmethod: 'stripe',
       status: 'Pending',
       stripeSessionId: session.id,
@@ -1516,28 +1630,58 @@ function buildProductDescription(product, cartItem) {
   // Add product details
   const details = [];
   
-  if (cartItem.selectedVariant && cartItem.selectedVariant !== 'Standard') {
-    details.push(`Variant: ${cartItem.selectedVariant}`);
-  }
-  
-  if (product.material) {
+  // Metal type from customizations
+  if (cartItem.selectedVariant?.customizations?.metalType || cartItem.customizations?.metalType) {
+    const metalType = cartItem.selectedVariant?.customizations?.metalType || cartItem.customizations?.metalType;
+    details.push(`Metal: ${metalType}`);
+  } else if (product.material) {
     details.push(`Material: ${product.material}`);
   }
   
-  if (product.category) {
-    details.push(`Category: ${product.category}`);
+  // Ring size
+  if (cartItem.selectedVariant?.selectedOptions?.ringsize) {
+    details.push(`Size: ${cartItem.selectedVariant.selectedOptions.ringsize}`);
   }
   
+  // Center stone details
+  if (cartItem.selectedVariant?.selectedOptions?.centerStone) {
+    const stone = cartItem.selectedVariant.selectedOptions.centerStone;
+    if (stone.carat) {
+      details.push(`Diamond: ${stone.carat} carat${stone.color ? ', ' + stone.color : ''}${stone.clarity ? ', ' + stone.clarity : ''}`);
+    }
+  }
+  
+  // Engraving details - prominently show it's FREE
+  if (cartItem.engravingOptions?.engravingText) {
+    details.push(`✨ FREE Engraving: "${cartItem.engravingOptions.engravingText}"`);
+    if (cartItem.engravingOptions.font) {
+      details.push(`Font: ${cartItem.engravingOptions.font}`);
+    }
+    details.push(`🎁 Complimentary Service - No Extra Charge`);
+  } else if (cartItem.selectedVariant?.selectedOptions?.engraving?.text) {
+    const eng = cartItem.selectedVariant.selectedOptions.engraving;
+    details.push(`✨ FREE Engraving: "${eng.text}"`);
+    if (eng.font) details.push(`Font: ${eng.font}`);
+    if (eng.position) details.push(`Position: ${eng.position}`);
+    details.push(`🎁 Complimentary Service - No Extra Charge`);
+  }
+  
+  // Category
+  if (product.category) {
+    const categoryValue = (product.category.value) ? product.category.value : (typeof product.category === 'string' ? product.category : '');
+    if (categoryValue) {
+      details.push(`Category: ${categoryValue}`);
+    }
+  }
+  
+  // Weight
   if (product.weight) {
     details.push(`Weight: ${product.weight}`);
   }
   
+  // Dimensions
   if (product.dimensions) {
     details.push(`Dimensions: ${product.dimensions}`);
-  }
-  
-  if (cartItem.customization) {
-    details.push(`Custom: ${cartItem.customization}`);
   }
   
   // Combine description with details
@@ -1546,46 +1690,197 @@ function buildProductDescription(product, cartItem) {
   }
   
   // Limit description length for Stripe (max 5000 characters)
-  return description.length > 300 ? description.substring(0, 297) + '...' : description;
+  return description.length > 500 ? description.substring(0, 497) + '...' : description;
 }
 
 /**
- * Helper function to get product images for Stripe
+ * Helper function to get product images for Stripe based on selected variant
  * @param {Object} product - Product object from database
- * @returns {Array} Array of image URLs
+ * @param {Object} selectedVariant - Selected variant with metal/color/shape options
+ * @returns {Array} Array of image URLs prioritizing variant-specific images
  */
-function getProductImages(product) {
-  
+function getProductImages(product, selectedVariant) {
   const images = [];
   
-  // Primary image
-  if (product.imageUrl) {
+  // PRIORITY 1: Get images based on selected center stone SHAPE
+  let selectedShape = null;
+  
+  // Try to get shape from centerStone selection
+  if (selectedVariant?.selectedOptions?.centerStone?.shape || 
+      selectedVariant?.selectedOptions?.centerStone?.shapeValue) {
+    selectedShape = selectedVariant.selectedOptions.centerStone.shape || 
+                   selectedVariant.selectedOptions.centerStone.shapeValue;
+  }
+  // If no shape in selection, try to get from product's stoneConfiguration
+  else if (product.stoneConfiguration?.shapeValue) {
+    selectedShape = product.stoneConfiguration.shapeValue;
+  }
+  // Or try first available shape from product
+  else if (product.availableShapes && product.availableShapes.length > 0) {
+    const firstShape = product.availableShapes[0];
+    selectedShape = firstShape.name || firstShape.shapeCode;
+  }
+  
+  // Normalize shape name to lowercase for matching
+  if (selectedShape && typeof selectedShape === 'string') {
+    selectedShape = selectedShape.toLowerCase().trim();
+    console.log("Looking for images for shape:", selectedShape);
+    
+    // Check if product has images organized by shape (oval, round, pear, cushion, etc.)
+    if (product.images && typeof product.images === 'object' && !Array.isArray(product.images)) {
+      // Try exact match first
+      if (product.images[selectedShape] && Array.isArray(product.images[selectedShape])) {
+        product.images[selectedShape].forEach(img => {
+          if (img && typeof img === 'string' && img.startsWith('http')) {
+            if (!images.includes(img)) {
+              images.push(img);
+              console.log("Added shape-specific image:", img);
+            }
+          }
+        });
+      }
+      
+      // If no exact match, try partial match (e.g., "Round Brilliant" matches "round")
+      if (images.length === 0) {
+        Object.keys(product.images).forEach(shapeKey => {
+          if (shapeKey.toLowerCase().includes(selectedShape) || 
+              selectedShape.includes(shapeKey.toLowerCase())) {
+            if (Array.isArray(product.images[shapeKey])) {
+              product.images[shapeKey].forEach(img => {
+                if (img && typeof img === 'string' && img.startsWith('http')) {
+                  if (!images.includes(img)) {
+                    images.push(img);
+                    console.log("Added partial shape match image:", img);
+                  }
+                }
+              });
+            }
+          }
+        });
+      }
+    }
+  }
+  
+  // If still no images and product.images is an object with shape keys, use first available
+  if (images.length === 0 && product.images && typeof product.images === 'object' && !Array.isArray(product.images)) {
+    const shapeKeys = Object.keys(product.images).filter(key => 
+      Array.isArray(product.images[key]) && product.images[key].length > 0
+    );
+    
+    if (shapeKeys.length > 0) {
+      const firstShapeKey = shapeKeys[0];
+      console.log("Using first available shape images:", firstShapeKey);
+      product.images[firstShapeKey].forEach(img => {
+        if (img && typeof img === 'string' && img.startsWith('http')) {
+          if (!images.includes(img)) {
+            images.push(img);
+          }
+        }
+      });
+    }
+  }
+  
+  // PRIORITY 2: Get images based on selected metal type
+  if (selectedVariant?.selectedOptions?.metaldetail && product.availableMetals) {
+    const selectedMetalId = selectedVariant.selectedOptions.metaldetail.toString();
+    const selectedMetal = product.availableMetals.find(m => 
+      m.metal && m.metal.toString() === selectedMetalId
+    );
+    
+    // If metal has specific images, use them
+    if (selectedMetal) {
+      if (selectedMetal.image) {
+        if (!images.includes(selectedMetal.image)) {
+          images.push(selectedMetal.image);
+        }
+      }
+      if (selectedMetal.images && Array.isArray(selectedMetal.images)) {
+        selectedMetal.images.forEach(img => {
+          if (img && typeof img === 'string' && img.startsWith('http')) {
+            if (!images.includes(img)) {
+              images.push(img);
+            }
+          }
+        });
+      }
+    }
+  }
+  
+  // PRIORITY 3: Try to match metal color images from product images array
+  if (selectedVariant?.customizations?.metalType && product.images && Array.isArray(product.images)) {
+    const metalType = selectedVariant.customizations.metalType.toLowerCase();
+    
+    // Look for images with metal type in the name/path
+    product.images.forEach(img => {
+      if (images.length >= 8) return; // Stripe limit
+      
+      const imgUrl = typeof img === 'string' ? img : img?.url;
+      if (imgUrl && imgUrl.toLowerCase().includes(metalType.toLowerCase())) {
+        if (!images.includes(imgUrl)) {
+          images.push(imgUrl);
+        }
+      }
+    });
+  }
+  
+  // PRIORITY 4: Fallback - Primary image
+  if (product.imageUrl && !images.includes(product.imageUrl)) {
     images.push(product.imageUrl);
   }
   
-  // Additional images
-  if (product.images && Array.isArray(product.images)) {
-    product.images.forEach(img => {
-      if (img && typeof img === 'string') {
-        images.push(img);
-      } else if (img && img.url) {
-        images.push(img.url);
-      }
-    });
+  // PRIORITY 5: Additional images as fallback (if we don't have enough variant-specific images)
+  if (images.length < 3 && product.images) {
+    // Handle array of images
+    if (Array.isArray(product.images)) {
+      product.images.forEach(img => {
+        if (images.length >= 8) return; // Stripe limit
+        
+        if (img && typeof img === 'string') {
+          if (!images.includes(img) && img.startsWith('http')) {
+            images.push(img);
+          }
+        } else if (img && img.url) {
+          if (!images.includes(img.url) && img.url.startsWith('http')) {
+            images.push(img.url);
+          }
+        }
+      });
+    }
+    // Handle object with shape keys - add remaining shapes if needed
+    else if (typeof product.images === 'object') {
+      Object.keys(product.images).forEach(shapeKey => {
+        if (images.length >= 8) return; // Stripe limit
+        
+        if (Array.isArray(product.images[shapeKey])) {
+          product.images[shapeKey].forEach(img => {
+            if (images.length >= 8) return;
+            if (img && typeof img === 'string' && img.startsWith('http')) {
+              if (!images.includes(img)) {
+                images.push(img);
+              }
+            }
+          });
+        }
+      });
+    }
   }
   
-  // Gallery images
-  if (product.gallery && Array.isArray(product.gallery)) {
+  // PRIORITY 6: Gallery images (if still need more)
+  if (images.length < 3 && product.gallery && Array.isArray(product.gallery)) {
     product.gallery.forEach(img => {
+      if (images.length >= 8) return; // Stripe limit
+      
       if (img && typeof img === 'string') {
-        images.push(img);
+        if (!images.includes(img) && img.startsWith('http')) {
+          images.push(img);
+        }
       } else if (img && img.url) {
-        images.push(img.url);
+        if (!images.includes(img.url) && img.url.startsWith('http')) {
+          images.push(img.url);
+        }
       }
     });
   }
-  
-
   
   // Limit to 8 images (Stripe limit) and return only valid URLs
   return images

@@ -275,6 +275,17 @@ const schemas = {
       code: { type: String },
       discount: { type: Number }
     },
+    shippingDetails: {
+      estimatedDeliveryDays: { type: Number }, // Number of days for delivery
+      deliveryDateRange: {
+        start: { type: Date }, // Earliest delivery date
+        end: { type: Date } // Latest delivery date
+      },
+      shippingMethod: { type: String }, // e.g., 'Standard', 'Express', 'Overnight'
+      shippingCost: { type: Number, default: 0 }, // Cost of shipping
+      trackingNumber: { type: String }, // To be added later when shipped
+      carrier: { type: String } // e.g., 'FedEx', 'UPS', 'USPS'
+    },
     createdOn: { type: Date, default: Date.now },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     updatedOn: { type: Date, default: Date.now },
