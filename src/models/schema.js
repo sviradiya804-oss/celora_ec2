@@ -1533,7 +1533,9 @@ const schemas = {
     webMediaAltText: { type: String },
     mobileMediaAltText: { type: String },
     buttonText: { type: String }, // Text for the button
-    buttonUrl: { type: String }, // URL to redirect when the button is clicked
+    buttonUrl: { type: String },
+    buttonX: { type: Number },
+    buttonY: { type: Number }, // Y coordinate for the button
     desktophotspots: {
       type: [
         {
