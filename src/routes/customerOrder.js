@@ -24,8 +24,25 @@ router.get("/status/:orderId", async (req, res) => {
   try {
     const { orderId } = req.params;
     
-    // Find order by orderId
+    // Helper to normalize images stored in multiple shapes
+    function normalizeImagesField(imgs) {
+      if (!imgs) return [];
+      if (Array.isArray(imgs)) return imgs.filter(i => typeof i === 'string');
+      if (typeof imgs === 'object') {
+        const out = [];
+        Object.values(imgs).forEach(v => {
+          if (Array.isArray(v)) v.forEach(u => { if (typeof u === 'string') out.push(u); });
+          else if (typeof v === 'string') out.push(v);
+        });
+        return out;
+      }
+      if (typeof imgs === 'string') return [imgs];
+      return [];
+    }
+
+    // Find order by orderId and populate product refs and customer
     const order = await Order.findOne({ orderId })
+      .populate('products.productId')
       .populate('customer', 'firstName lastName email')
       .select('-__v -updatedBy'); // Exclude internal fields
     
@@ -105,20 +122,42 @@ router.get("/status/:orderId", async (req, res) => {
       return progressSteps;
     };
 
-    // Format products for display
-    const formattedProducts = order.products.map((product, index) => ({
-      id: product.productId || `product-${index}`,
-      title: product.productDetails?.title || product.productDetails?.name || `Product ${index + 1}`,
-      description: product.productDetails?.description || '',
-      category: product.productDetails?.category || '',
-      material: product.productDetails?.material || '',
-      quantity: product.quantity || 1,
-      price: product.priceAtTime || 0,
-      formattedPrice: '$' + (product.priceAtTime || 0).toFixed(2),
-      total: (product.priceAtTime || 0) * (product.quantity || 1),
-      formattedTotal: '$' + ((product.priceAtTime || 0) * (product.quantity || 1)).toFixed(2),
-      images: product.imageUrl ? [product.imageUrl] : (product.productDetails?.images || []),
-      type: product.type || 'jewelry'
+    // Format products for display (use populated product info when available)
+    const formattedProducts = await Promise.all(order.products.map(async (product, index) => {
+      let prodDoc = product.productId && typeof product.productId === 'object' ? product.productId : null;
+      const existingDetails = product.productDetails || {};
+
+      // If not populated, try to fetch product from Jewelry then Product
+      if (!prodDoc && product.productId) {
+        try {
+          prodDoc = await mongoose.model('jewelryModel')?.findById(product.productId).lean() || await mongoose.model('productModel')?.findById(product.productId).lean();
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      // Resolve images: prefer explicit item imageUrl, then productDetails.images, then populated product images
+      let images = [];
+      if (product.imageUrl) images = [product.imageUrl];
+      else if (existingDetails.images && existingDetails.images.length) images = existingDetails.images;
+      else if (prodDoc) images = normalizeImagesField(prodDoc.images || prodDoc.imageUrl || existingDetails.images || existingDetails.imageUrl);
+
+      const priceVal = product.priceAtTime || existingDetails.price || prodDoc?.price || 0;
+
+      return {
+        id: prodDoc?._id || product.productId || `product-${index}`,
+        title: existingDetails.title || existingDetails.name || prodDoc?.title || prodDoc?.name || `Product ${index + 1}`,
+        description: existingDetails.description || prodDoc?.description || '',
+        category: existingDetails.category || prodDoc?.category || '',
+        material: existingDetails.material || prodDoc?.material || '',
+        quantity: product.quantity || 1,
+        price: priceVal,
+        formattedPrice: '$' + (priceVal).toFixed(2),
+        total: (priceVal) * (product.quantity || 1),
+        formattedTotal: '$' + ((priceVal) * (product.quantity || 1)).toFixed(2),
+        images: images || [],
+        type: product.type || 'jewelry'
+      };
     }));
 
     // Determine current step and next expected step

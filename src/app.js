@@ -29,6 +29,8 @@ const paymentRoutes = require('./routes/payment')
 const cartRoutes = require('./routes/cart');
 const orderRoutes = require('./routes/order');
 const customerOrderRoutes = require('./routes/customerOrder');
+const checkoutDirectRoutes = require('./routes/checkout-direct');
+const checkoutWithPaymentRoutes = require('./routes/checkout-with-payment');
 const dashboardRoutes = require("./routes/dashboard");
 const logRoutes = require('./routes/adminLogRoutes');
 const testEmailRoutes = require('./routes/testEmailRoutes');
@@ -128,6 +130,8 @@ app.use('/api/payments', paymentRoutes)
 app.use('/api/cart', cartRoutes)
 app.use('/api/orders', orderRoutes)
 app.use('/api/customer-order', customerOrderRoutes)
+app.use('/api/checkout-direct', checkoutDirectRoutes)
+app.use('/api/cart/checkout-with-payment', checkoutWithPaymentRoutes)
 app.use('/api/test-email', testEmailRoutes)
 app.use('/invoices', express.static(path.join(__dirname, 'uploads/invoices')));
 app.use("/api/dashboard", dashboardRoutes);

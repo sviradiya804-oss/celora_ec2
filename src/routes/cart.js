@@ -68,8 +68,12 @@ async function autoApplyCategoryCoupons(cart, ProductModel) {
       if (isValid.valid) {
         cart.coupon = {
           code: coupon.couponCode,
-          discountAmount: 0 // Will be calculated in checkout
+          discountType: coupon.discountType,
+          discountValue: coupon.discountValue,
+          discountAmount: 0, // Will be calculated in checkout
+          couponId: coupon._id
         };
+        await cart.save(); // Save the cart with the applied coupon
         console.log(`Auto-applied category coupon: ${coupon.couponCode}`);
         break; // Apply only one coupon
       }
@@ -134,6 +138,66 @@ async function validateCouponForCart(coupon, cart, ProductModel) {
   }
 }
 
+// Helper function to calculate product price based on selected variations
+function calculateProductPrice(product, selectedOptions) {
+  let finalPrice = 0;
+  
+  // 1. Try to get price from selectedOptions if provided
+  if (selectedOptions?.metaldetail) {
+    const selectedMetalId = selectedOptions.metaldetail;
+    
+    // Check product.pricing.metalPricing structure (preferred)
+    if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
+      const pricingEntry = product.pricing.metalPricing.find(p => {
+        const metalId = p.metal?.id || p.metal;
+        return metalId && metalId.toString() === selectedMetalId.toString();
+      });
+      
+      if (pricingEntry && pricingEntry.finalPrice) {
+        // Prefer natural price, fallback to lab
+        finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab;
+        if (finalPrice && finalPrice > 0) {
+          console.log(`Price from metalPricing: $${finalPrice} for metal: ${selectedMetalId}`);
+          return finalPrice;
+        }
+      }
+    }
+    
+    // Check availableMetals array
+    if (product.availableMetals && product.availableMetals.length > 0) {
+      const selectedMetal = product.availableMetals.find(m => 
+        m.metal && m.metal.toString() === selectedMetalId.toString()
+      );
+      
+      if (selectedMetal && selectedMetal.price) {
+        finalPrice = selectedMetal.price;
+        console.log(`Price from availableMetals: $${finalPrice} for metal: ${selectedMetalId}`);
+        return finalPrice;
+      }
+    }
+  }
+  
+  // 2. Try first available pricing entry
+  if ((!finalPrice || finalPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
+    const first = product.pricing.metalPricing[0];
+    finalPrice = first.finalPrice?.natural || first.finalPrice?.lab;
+    if (finalPrice && finalPrice > 0) {
+      console.log(`Price from first metalPricing entry: $${finalPrice}`);
+      return finalPrice;
+    }
+  }
+  
+  // 3. Fallback to product.price
+  if ((!finalPrice || finalPrice <= 0) && product.price) {
+    finalPrice = product.price;
+    console.log(`Price from product.price: $${finalPrice}`);
+    return finalPrice;
+  }
+  
+  console.warn(`No valid price found for product ${product._id}`);
+  return 0;
+}
+
 // Helper function to build detailed product description
 function buildProductDescription(product, item) {
   let description = [];
@@ -160,11 +224,15 @@ function buildProductDescription(product, item) {
 // Add item to cart
 router.post("/add", async (req, res) => {
   try {
-    let { sessionId, userId, productId, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
+    let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
+    
+    // Accept both 'productId' and '_id' parameter names for flexibility
+    productId = productId || _id;
+    
     console.log("Received productId:", productId);
 
     if (!productId) {
-      return res.status(400).json({ error: "ProductId is required" });
+      return res.status(400).json({ error: "Product ID (_id or productId) is required" });
     }
 
     // Extract userId from req.user if available, otherwise fallback to token
@@ -196,16 +264,31 @@ router.post("/add", async (req, res) => {
       sessionId = require('uuid').v4();
     }
 
-    // Determine the model to use based on productType
-    const ProductModel = Jewelry;
-    console.log(({_id: new mongoose.Types.ObjectId(productId)}))
-    // Find product using the appropriate model
-    const product = await ProductModel.find({_id: new mongoose.Types.ObjectId(productId)});
-    console.log("Product result:", product);
+  // Determine the model to use based on productType
+  const ProductModel = Jewelry;
+  console.log("Finding product by id:", productId);
+  
+  // Find product using the Jewelry model (only jewelry products can be added to cart)
+  const product = await ProductModel.findById(productId);
+  console.log("Product result:", product ? product._id : null);
 
     if (!product) {
-      return res.status(404).json({ error: "Product not found" });
+      return res.status(404).json({ 
+        error: "Product not found in Jewelry collection",
+        message: "The specified product ID does not exist in the Jewelry collection. Please provide a valid jewelry product _id."
+      });
     }
+
+    // Calculate the correct price based on selected variations
+    const calculatedPrice = price || calculateProductPrice(product, selectedOptions);
+    
+    console.log("Product pricing info:", {
+      productId: product._id,
+      providedPrice: price,
+      basePrice: product.price,
+      selectedOptions,
+      calculatedPrice
+    });
 
     // Find an existing active cart. Prefer matching by sessionId when provided by client,
     // but fall back to matching by userId so repeated adds by the same user merge into the
@@ -213,11 +296,17 @@ router.post("/add", async (req, res) => {
     let cart = null;
 
     if (clientProvidedSession) {
-      // If client supplied a sessionId, try to find by either that session or the userId.
-      cart = await Cart.findOne({ isCheckedOut: false, $or: [{ sessionId }, { userId }] });
-      // If we found a cart for the user (but with a different sessionId), adopt that cart's sessionId
-      if (cart && cart.sessionId && cart.sessionId !== sessionId) {
-        sessionId = cart.sessionId;
+      // If client supplied a sessionId, prefer finding by that session only.
+      // This prevents unintentionally adopting another existing cart tied to the same user.
+      cart = await Cart.findOne({ isCheckedOut: false, sessionId });
+      // If no cart exists for this session but there's an existing cart for the user, we may
+      // optionally fallback to that user's cart. We'll only fallback if no session cart exists.
+      if (!cart && userId) {
+        cart = await Cart.findOne({ userId, isCheckedOut: false });
+        if (cart && cart.sessionId) {
+          // Adopt existing cart's session so the client is informed of it.
+          sessionId = cart.sessionId;
+        }
       }
     } else {
       // No sessionId from client: prefer an existing cart for this user
@@ -255,19 +344,21 @@ router.post("/add", async (req, res) => {
       if (engravingOptions) {
         existingItem.engravingOptions = engravingOptions; // Update engraving options if provided
       }
-      // Update price if provided
-      if (price) {
-        existingItem.priceAtTime = price;
-      }
+      // Update price with calculated price
+      existingItem.priceAtTime = calculatedPrice;
+      
+      console.log(`Updated existing cart item: quantity=${existingItem.quantity}, price=${calculatedPrice}`);
     } else {
-      // Add new item to cart
+      // Add new item to cart with calculated price
       cart.items.push({
         productId,
         quantity,
         selectedVariant: { selectedOptions, customizations },
         engravingOptions, // Add engraving options to the new item
-        priceAtTime: price || product.price || 0
+        priceAtTime: calculatedPrice
       });
+      
+      console.log(`Added new cart item: quantity=${quantity}, price=${calculatedPrice}`);
     }
 
     cart.updatedOn = new Date();
@@ -303,10 +394,18 @@ async function calculateCartSummary(cart) {
   let totalItems = 0; // Sum of all quantities
   
   for (const item of cart.items) {
-    const product = await Product.findById(item.productId);
-    if (product) {
-      subtotal += product.price * item.quantity;
-      totalItems += item.quantity; // Add quantity to total items count
+    // First try to use priceAtTime if available
+    if (item.priceAtTime) {
+      subtotal += item.priceAtTime * item.quantity;
+      totalItems += item.quantity;
+    } else {
+      // Fallback to looking up product
+      const product = await Jewelry.findById(item.productId);
+      if (product) {
+        const itemPrice = product.price;
+        subtotal += itemPrice * item.quantity;
+        totalItems += item.quantity;
+      }
     }
   }
   
@@ -414,34 +513,113 @@ router.delete("/remove/:productId", async (req, res) => {
   }
 });
 
-// Clear entire cart
+// Clear entire cart - DELETE /api/cart/clear
 router.delete("/clear", async (req, res) => {
   try {
     const { sessionId, userId } = req.body;
 
-    if (!sessionId || !userId) {
-      return res.status(400).json({ error: "SessionId and userId are required" });
+    // At least one identifier is required
+    if (!sessionId && !userId) {
+      return res.status(400).json({ 
+        error: "At least one of sessionId or userId is required" 
+      });
     }
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    // Build query based on provided parameters
+    const query = { isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
+    if (userId) query.userId = userId;
+
+    const cart = await Cart.findOne(query);
+    
     if (!cart) {
-      return res.status(404).json({ error: "Cart not found" });
+      return res.status(404).json({ 
+        error: "Cart not found",
+        message: "No active cart found for the provided identifiers"
+      });
     }
 
-    // Clear all items but keep the cart structure
+    // Store cart info for response
+    const cartInfo = {
+      cartId: cart.cartId,
+      sessionId: cart.sessionId,
+      userId: cart.userId,
+      itemsCleared: cart.items.length,
+      couponRemoved: !!cart.coupon
+    };
+
+    // Clear all items and remove coupon
     cart.items = [];
-    cart.coupon = undefined; // Also remove any applied coupons
+    cart.coupon = undefined;
+    cart.pendingCheckoutSessionId = undefined; // Also clear any pending checkout
     cart.updatedOn = new Date();
     await cart.save();
 
     res.json({ 
       success: true,
       message: "Cart cleared successfully", 
-      cart 
+      ...cartInfo,
+      cart: {
+        _id: cart._id,
+        sessionId: cart.sessionId,
+        userId: cart.userId,
+        items: [],
+        summary: {
+          subtotal: 0,
+          total: 0,
+          itemCount: 0,
+          totalItems: 0,
+          hasItems: false
+        }
+      }
     });
   } catch (err) {
     console.error("Clear cart error:", err);
-    res.status(500).json({ error: "Internal server error" });
+    res.status(500).json({ 
+      error: "Internal server error",
+      message: err.message 
+    });
+  }
+});
+
+// Alternative: Clear cart by userId (GET with query params or dedicated endpoint)
+router.post("/clear-by-user", async (req, res) => {
+  try {
+    const { userId } = req.body;
+
+    if (!userId) {
+      return res.status(400).json({ error: "userId is required" });
+    }
+
+    const cart = await Cart.findOne({ userId, isCheckedOut: false });
+    
+    if (!cart) {
+      return res.status(404).json({ 
+        error: "Cart not found",
+        message: "No active cart found for this user"
+      });
+    }
+
+    const itemsCleared = cart.items.length;
+    
+    cart.items = [];
+    cart.coupon = undefined;
+    cart.pendingCheckoutSessionId = undefined;
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    res.json({ 
+      success: true,
+      message: "Cart cleared successfully", 
+      itemsCleared,
+      userId: cart.userId
+    });
+  } catch (err) {
+    console.error("Clear cart by user error:", err);
+    res.status(500).json({ 
+      error: "Internal server error",
+      message: err.message 
+    });
   }
 });
 
@@ -962,12 +1140,27 @@ router.get("/customer-info/:userId", async (req, res) => {
 // Checkout (creates Stripe session)
 router.post("/checkout", async (req, res) => {
   try {
-    const { sessionId, userId } = req.body;
+    const { sessionId, userId, shippingDetails } = req.body;
 
     if (!sessionId || !userId) {
       return res.status(400).json({ error: "SessionId and userId are required" });
     }
     console.log(userId, sessionId);
+    
+    // Parse shipping details if provided
+    let parsedShippingDetails = null;
+    if (shippingDetails) {
+      parsedShippingDetails = {
+        estimatedDeliveryDays: shippingDetails.estimatedDeliveryDays || 5,
+        deliveryDateRange: {
+          start: shippingDetails.deliveryDateStart ? new Date(shippingDetails.deliveryDateStart) : null,
+          end: shippingDetails.deliveryDateEnd ? new Date(shippingDetails.deliveryDateEnd) : null
+        },
+        shippingMethod: shippingDetails.shippingMethod || 'Standard',
+        shippingCost: shippingDetails.shippingCost || 0
+      };
+      console.log("Parsed shipping details:", parsedShippingDetails);
+    }
 
     // Find cart and populate customer data
     const cart = await Cart.findOne({ 
@@ -977,6 +1170,25 @@ router.post("/checkout", async (req, res) => {
     });
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
+    }
+
+    // If a pending checkout session already exists, return it (idempotent behavior)
+    if (cart.pendingCheckoutSessionId) {
+      try {
+        const existingSession = await stripe.checkout.sessions.retrieve(cart.pendingCheckoutSessionId);
+        // Try find the order linked to this session
+        const existingOrder = await Order.findOne({ stripeSessionId: cart.pendingCheckoutSessionId });
+        return res.json({
+          success: true,
+          message: "Checkout already in progress for this cart",
+          url: existingSession.url,
+          sessionId: existingSession.id,
+          orderId: existingOrder ? existingOrder.orderId : null
+        });
+      } catch (err) {
+        // If retrieving Stripe session failed, fall through and allow creating a new one
+        console.warn('Failed to retrieve existing Stripe session, creating new one:', err.message);
+      }
     }
 
     if (!cart.items || cart.items.length === 0) {
@@ -1003,73 +1215,156 @@ router.post("/checkout", async (req, res) => {
       console.log("No coupon applied, checking for auto-apply...");
       await autoApplyCategoryCoupons(cart, Product);
       
-      // Re-check cart after auto-apply
-      if (cart.coupon) {
+      // Re-check cart after auto-apply and reload from DB to get updated coupon
+      const updatedCart = await Cart.findById(cart._id);
+      if (updatedCart && updatedCart.coupon && updatedCart.coupon.code) {
+        cart.coupon = updatedCart.coupon;
         console.log("Auto-applied coupon:", cart.coupon);
       } else {
         console.log("No coupons auto-applied");
       }
     }
 
-    // Validate and update cart items with current prices
+    // Validate and update cart items with current prices (including variant pricing)
     const updatedItems = [];
     let subtotalAmount = 0;
 
     for (let item of cart.items) {
-      const product = await Product.findById(item.productId);
+      const product = await Jewelry.findById(item.productId);
       if (!product) {
         return res.status(400).json({ 
           error: `Product not found: ${item.productId}` 
         });
       }
+      console.log(item)
+      console.log("Processing cart item:", { product}); 
+      
+      // Calculate price based on selected variant (metal detail) or use existing priceAtTime
+      let finalPrice = item.priceAtTime || product.price || null; // Use priceAtTime first, then base price
 
-      // Update price to current price
-      item.priceAtTime = product.price;
-      const itemTotal = product.price * item.quantity;
-      subtotalAmount += itemTotal;
+      // Try to derive variant/metal-specific pricing when product.price is not available
+      const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
+      if (selectedMetalId) {
+        // 1) Try product.pricing.metalPricing structure (preferred)
+        try {
+          if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
+            const pricingEntry = product.pricing.metalPricing.find(p => {
+              // p.metal may be an object with id or a primitive id string
+              const metalId = p.metal?.id || p.metal;
+              return metalId && metalId.toString() === selectedMetalId.toString();
+            });
+            if (pricingEntry && pricingEntry.finalPrice) {
+              // Prefer natural price, fallback to lab
+              finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || finalPrice;
+            }
+          }
+        } catch (e) {
+          console.warn('Error reading product.pricing for variant price fallback', e.message);
+        }
 
-      // Validate product price before creating Stripe line item
-      if (!product.price || isNaN(product.price) || product.price <= 0) {
-        console.error("Invalid product price:", product.price, "for product:", product._id);
-        return res.status(400).json({ 
-          error: `Invalid price for product: ${product.title || product._id}. Price: ${product.price}` 
-        });
+        // 2) Fallback to availableMetals entries
+        if ((!finalPrice || finalPrice <= 0) && product.availableMetals && product.availableMetals.length > 0) {
+          const selectedMetal = product.availableMetals.find(m => m.metal && m.metal.toString() === selectedMetalId.toString());
+          if (selectedMetal) {
+            if (selectedMetal.price) {
+              finalPrice = selectedMetal.price;
+            }
+          }
+        }
       }
 
+      // 3) If still no price, try first available pricing entry as a last resort
+      if ((!finalPrice || finalPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
+        const first = product.pricing.metalPricing[0];
+        finalPrice = finalPrice || (first.finalPrice?.natural || first.finalPrice?.lab || null);
+      }
+
+      // 4) Final fallback: use any numeric product.price if present
+      if ((!finalPrice || finalPrice <= 0) && product.price) {
+        finalPrice = product.price;
+      }
+      
+      // Validate we have a valid price
+      if (!finalPrice || isNaN(finalPrice) || finalPrice <= 0) {
+        console.error("No valid price available for product:", product._id);
+        return res.status(400).json({ 
+          error: `Invalid price for product: ${product.title || product._id}. Please contact support.` 
+        });
+      }
+      
+      // Update price to calculated variant price
+      item.priceAtTime = finalPrice;
+      const itemTotal = finalPrice * item.quantity;
+      subtotalAmount += itemTotal;
+
       // Enhanced product data for Stripe checkout
-      const productName = product.title || product.name || "Jewelry Product";
+      let productName = product.title || product.name || "Jewelry Product";
+      
       const productDescription = buildProductDescription(product, item);
       console.log("Here is the Product " ,product);
-      const productImages = getProductImages(product);
+      
+      // Get variant-specific images based on selected metal
+      const productImages = getProductImages(product, item.selectedVariant);
       
       // Ensure unit_amount is a valid positive integer (in cents)
-      const unitAmount = Math.round(Number(product.price) * 100);
+      const unitAmount = Math.round(Number(finalPrice) * 100);
       
       if (isNaN(unitAmount) || unitAmount <= 0) {
-        console.error("Invalid unit amount calculated:", unitAmount, "from price:", product.price);
+        console.error("Invalid unit amount calculated:", unitAmount, "from price:", finalPrice);
         return res.status(400).json({ 
           error: `Cannot calculate valid price for product: ${productName}` 
         });
       }
       
+      // Build engraving metadata string
+      let engravingInfo = 'none';
+      let engravingText = null;
+      let engravingFont = null;
+      let engravingPosition = null;
+      
+      if (item.engravingOptions?.engravingText) {
+        engravingText = item.engravingOptions.engravingText;
+        engravingFont = item.engravingOptions.font || 'default';
+        engravingInfo = `${engravingText} (${engravingFont} font)`;
+      } else if (item.selectedVariant?.selectedOptions?.engraving?.text) {
+        const eng = item.selectedVariant.selectedOptions.engraving;
+        engravingText = eng.text;
+        engravingFont = eng.font || 'default';
+        engravingPosition = eng.position || 'standard';
+        engravingInfo = `${engravingText} (${engravingFont} font, ${engravingPosition} position)`;
+      }
+      
+      // Add main product to Stripe line items
       updatedItems.push({
         price_data: {
           currency: "usd",
           product_data: {
             name: productName,
             description: productDescription,
-            images: productImages || [], // Product images for Stripe checkout
+            images: productImages || [], // Variant-specific product images for Stripe checkout
             metadata: {
               productId: product._id.toString(),
-              category: product.category || "Jewelry",
-              variant: item.selectedVariant || "Standard",
-              sku: product.sku || product._id.toString()
+              category: (product.category && product.category.value) ? product.category.value : (typeof product.category === 'string' ? product.category : "Jewelry"),
+              variant: typeof item.selectedVariant === 'string' ? item.selectedVariant : JSON.stringify(item.selectedVariant || {}),
+              sku: product.sku || product._id.toString(),
+              engraving: engravingInfo,
+              metalType: item.selectedVariant?.customizations?.metalType || item.customizations?.metalType || 'Not specified',
+              ringSize: item.selectedVariant?.selectedOptions?.ringsize || 'Not specified'
             }
           },
           unit_amount: unitAmount, // Already validated positive integer in cents
         },
         quantity: item.quantity,
       });
+
+      // Add engraving as a SEPARATE line item if engraving exists and has a cost
+      // Note: Engraving is FREE, so we include it in the product description instead of a separate line item
+      // Stripe doesn't allow $0 line items
+      if (engravingText) {
+        console.log(`Engraving detected: "${engravingText}" - Complimentary (FREE)`);
+        // Engraving details are already in product description and metadata
+        // No additional cost or line item needed
+      }
     }
 
     let totalAmount = subtotalAmount;
@@ -1246,7 +1541,7 @@ router.post("/checkout", async (req, res) => {
     
     // Create enhanced Stripe checkout session with customer pre-filling
     const sessionConfig = {
-      payment_method_types: ["card"],
+      payment_method_types: ["card", "affirm"], // Add Affirm payment option
       line_items: updatedItems,
       mode: "payment",
       success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
@@ -1437,13 +1732,16 @@ router.post("/checkout", async (req, res) => {
     // Create order record with enhanced data
     const orderProducts = [];
     for (let item of cart.items) {
-      const product = await Product.findById(item.productId);
+      const product = await Jewelry.findById(item.productId);
       if (product) {
+        // Use the priceAtTime that was calculated with variant pricing
+        const itemPrice = item.priceAtTime || product.price;
+        
         orderProducts.push({
           productId: item.productId,
           quantity: item.quantity,
-          type: item.selectedVariant || 'Standard',
-          priceAtTime: product.price, // Use actual product price
+          type: product.type || 'Premade', // Use product type, default to Premade
+          priceAtTime: itemPrice, // Use variant-aware price
           imageUrl: (product.images && product.images.length > 0) ? product.images[0] : null, // Store first image URL
           productDetails: {
             title: product.title || product.name,
@@ -1452,7 +1750,8 @@ router.post("/checkout", async (req, res) => {
             images: product.images || [],
             category: product.category,
             material: product.material,
-            price: product.price
+            price: itemPrice, // Store variant-aware price
+            selectedVariant: item.selectedVariant // Store variant info in productDetails
           }
         });
       }
@@ -1466,6 +1765,11 @@ router.post("/checkout", async (req, res) => {
       subtotal: subtotalAmount,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      shippingDetails: parsedShippingDetails || {
+        estimatedDeliveryDays: 5,
+        shippingMethod: 'Standard',
+        shippingCost: 0
+      },
       paymetmethod: 'stripe',
       status: 'Pending',
       stripeSessionId: session.id,
@@ -1504,6 +1808,515 @@ router.post("/checkout", async (req, res) => {
   }
 });
 
+// Checkout with direct card payment (no Stripe redirect)
+router.post("/checkout-with-payment", async (req, res) => {
+  try {
+    const { 
+      sessionId, 
+      userId, 
+      paymentMethod, 
+      cardDetails: _cardDetails, 
+      billingAddress, 
+      shippingAddress,
+      email,
+      phone,
+      customerName,
+      // allow top-level card fields as alternative shape
+      cardNumber,
+      expiryMonth,
+      expiryYear,
+      cvv,
+      cardholderName,
+      token
+    } = req.body;
+
+    // Accept either nested cardDetails or top-level card fields
+    const cardDetails = _cardDetails || (cardNumber || expiryMonth || expiryYear || cvv || cardholderName || token ? {
+      cardNumber: cardNumber || undefined,
+      expiryMonth: expiryMonth || undefined,
+      expiryYear: expiryYear || undefined,
+      cvv: cvv || undefined,
+      cardholderName: cardholderName || undefined,
+      token: token || undefined,
+      paymentMethodId: undefined
+    } : undefined);
+
+    // If paymentMethod not provided but card details or token exist, assume card
+    let resolvedPaymentMethod = paymentMethod;
+    if (!resolvedPaymentMethod && (cardDetails || token || (cardNumber && cardNumber.startsWith && cardNumber.startsWith('tok_')))) {
+      resolvedPaymentMethod = 'card';
+    }
+
+    // Use resolvedPaymentMethod for further validation
+    const effectivePaymentMethod = resolvedPaymentMethod;
+
+    // === VALIDATION ===
+    
+    // Required fields validation
+    if (!sessionId || !userId) {
+      return res.status(400).json({ 
+        success: false,
+        error: "SessionId and userId are required" 
+      });
+    }
+
+    // Email/phone are optional; validate only when provided
+    if (email) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(email)) {
+        return res.status(400).json({ success: false, error: 'Invalid email format' });
+      }
+    }
+
+    if (phone) {
+      const phoneRegex = /^[\d\s\-\+\(\)]+$/;
+      if (!phoneRegex.test(phone) || phone.replace(/\D/g, '').length < 10) {
+        return res.status(400).json({ success: false, error: 'Invalid phone number. Must be at least 10 digits' });
+      }
+    }
+
+    // Payment method validation
+    if (!effectivePaymentMethod || !['card', 'affirm'].includes(effectivePaymentMethod)) {
+      return res.status(400).json({ success: false, error: "Invalid payment method. Must be 'card' or 'affirm'" });
+    }
+
+    // Card validation (for card payments)
+    if (effectivePaymentMethod === 'card') {
+      if (!cardDetails) {
+        return res.status(400).json({ success: false, error: 'Card details are required for card payment' });
+      }
+
+      const { cardNumber, expiryMonth, expiryYear, cvv, cardholderName } = cardDetails;
+
+      // Card number validation (13-19 digits OR Stripe test token OR payment method ID)
+      const tokenFromDetails = cardDetails && cardDetails.token;
+      const pmFromDetails = cardDetails && cardDetails.paymentMethodId;
+      const topToken = token;
+      const isTestToken = (cardNumber && String(cardNumber).startsWith('tok_')) || 
+                         (tokenFromDetails && String(tokenFromDetails).startsWith('tok_')) || 
+                         (topToken && String(topToken).startsWith('tok_'));
+      const isPaymentMethodId = (cardNumber && String(cardNumber).startsWith('pm_')) || 
+                                (pmFromDetails && String(pmFromDetails).startsWith('pm_'));
+
+      // Check if we have any valid card source
+      const hasValidSource = cardNumber || tokenFromDetails || topToken || pmFromDetails;
+      
+      if (!hasValidSource) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card details required: provide cardNumber, token, or paymentMethodId" 
+        });
+      }
+
+      // If raw card number provided (not token/pm_id), validate it
+      if (cardNumber && !isTestToken && !isPaymentMethodId && !/^\d{13,19}$/.test(String(cardNumber).replace(/\s/g, ''))) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token/payment method ID" 
+        });
+      }
+
+      // Skip detailed validation for test tokens and payment method IDs
+      if (!isTestToken && !isPaymentMethodId) {
+        // Expiry validation (only for raw card numbers)
+        if (cardNumber && /^\d{13,19}$/.test(String(cardNumber).replace(/\s/g, ''))) {
+          const currentYear = new Date().getFullYear();
+          const currentMonth = new Date().getMonth() + 1;
+          
+          if (!expiryMonth || !expiryYear || expiryMonth < 1 || expiryMonth > 12) {
+            return res.status(400).json({ 
+              success: false,
+              error: "Invalid expiry month" 
+            });
+          }
+
+          if (expiryYear < currentYear || (expiryYear === currentYear && expiryMonth < currentMonth)) {
+            return res.status(400).json({ 
+              success: false,
+              error: "Card has expired" 
+            });
+          }
+
+          // CVV validation (3-4 digits)
+          if (!cvv || !/^\d{3,4}$/.test(cvv)) {
+            return res.status(400).json({ 
+              success: false,
+              error: "Invalid CVV. Must be 3 or 4 digits" 
+            });
+          }
+        }
+      }
+
+      // Cardholder name validation (optional for tokens/pm_ids)
+      if (!isTestToken && !isPaymentMethodId && (!cardholderName || cardholderName.trim().length < 2)) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Cardholder name is required" 
+        });
+      }
+    }
+
+    // Billing and shipping address validation are optional; if provided validate required fields
+    if (billingAddress) {
+      const requiredBillingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+      for (const field of requiredBillingFields) {
+        if (!billingAddress[field] || billingAddress[field].trim().length === 0) {
+          return res.status(400).json({ success: false, error: `Billing address ${field} is required` });
+        }
+      }
+      if (billingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
+        return res.status(400).json({ success: false, error: 'Invalid US zip code format. Must be 5 digits or 5+4 digits' });
+      }
+    }
+
+    if (shippingAddress) {
+      const requiredShippingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+      for (const field of requiredShippingFields) {
+        if (!shippingAddress[field] || shippingAddress[field].trim().length === 0) {
+          return res.status(400).json({ success: false, error: `Shipping address ${field} is required` });
+        }
+      }
+      if (shippingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
+        return res.status(400).json({ success: false, error: 'Invalid shipping zip code format. Must be 5 digits or 5+4 digits' });
+      }
+    }
+
+    // === CART RETRIEVAL ===
+    
+    const cart = await Cart.findOne({ 
+      sessionId, 
+      userId, 
+      isCheckedOut: false 
+    });
+
+    if (!cart) {
+      return res.status(404).json({ 
+        success: false,
+        error: "Cart not found" 
+      });
+    }
+
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Cart is empty" 
+      });
+    }
+
+    // === PRICE CALCULATION ===
+    
+    let subtotal = 0;
+    const orderProducts = [];
+
+    for (const item of cart.items) {
+      const product = await Jewelry.findById(item.productId);
+      if (!product) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Product not found: ${item.productId}` 
+        });
+      }
+
+      // Determine item price with fallbacks (priceAtTime -> product.price -> pricing.metalPricing -> availableMetals)
+      let itemPrice = item.priceAtTime || product.price || null;
+
+      const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
+      if (selectedMetalId) {
+        // Try pricing.metalPricing
+        try {
+          if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
+            const pricingEntry = product.pricing.metalPricing.find(p => {
+              const metalId = p.metal?.id || p.metal;
+              return metalId && metalId.toString() === selectedMetalId.toString();
+            });
+            if (pricingEntry && pricingEntry.finalPrice) {
+              itemPrice = itemPrice || pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || itemPrice;
+            }
+          }
+        } catch (e) {
+          console.warn('Error reading product.pricing for variant price fallback', e.message);
+        }
+
+        // Fallback to availableMetals
+        if ((!itemPrice || itemPrice <= 0) && product.availableMetals && product.availableMetals.length > 0) {
+          const selectedMetal = product.availableMetals.find(m => m.metal && m.metal.toString() === selectedMetalId.toString());
+          if (selectedMetal && selectedMetal.price) {
+            itemPrice = selectedMetal.price;
+          }
+        }
+      }
+
+      // Last resort: first pricing entry
+      if ((!itemPrice || itemPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
+        const first = product.pricing.metalPricing[0];
+        itemPrice = itemPrice || (first.finalPrice?.natural || first.finalPrice?.lab || itemPrice);
+      }
+
+      // Final fallback to product.price
+      if ((!itemPrice || itemPrice <= 0) && product.price) {
+        itemPrice = product.price;
+      }
+
+      if (!itemPrice || isNaN(itemPrice)) {
+        return res.status(400).json({ success: false, error: `Invalid price for product: ${product.title || product._id}. Please contact support.` });
+      }
+
+      const itemTotal = itemPrice * item.quantity;
+      subtotal += itemTotal;
+
+      orderProducts.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        price: itemPrice,
+        total: itemTotal,
+        selectedVariant: item.selectedVariant,
+        engravingOptions: item.engravingOptions
+      });
+    }
+
+    // Apply coupon discount
+    let discountAmount = 0;
+    if (cart.coupon && cart.coupon.code) {
+      const coupon = await Coupon.findOne({ 
+        couponCode: cart.coupon.code, 
+        isActive: true 
+      });
+
+      if (coupon) {
+        if (coupon.discountType === 'Percentage') {
+          discountAmount = (subtotal * coupon.discountValue) / 100;
+        } else if (coupon.discountType === 'Flat') {
+          discountAmount = Math.min(coupon.discountValue, subtotal);
+        }
+      }
+    }
+
+    const total = Math.max(0, subtotal - discountAmount);
+
+    // === STRIPE PAYMENT PROCESSING ===
+
+    let paymentIntentId = null;
+    let paymentStatus = 'pending';
+    let cardLast4 = null;
+    let cardBrand = null;
+
+    if (effectivePaymentMethod === 'card') {
+      try {
+        let paymentMethodObj = null;
+
+        // 1) If frontend provided a paymentMethodId (pm_...), use it directly
+        if (cardDetails && cardDetails.paymentMethodId) {
+          paymentMethodObj = await stripe.paymentMethods.retrieve(cardDetails.paymentMethodId);
+        }
+
+        // 2) Determine token source (cardDetails.token, top-level token, or cardDetails.cardNumber token)
+        const tokenFromDetails = cardDetails && cardDetails.token;
+        const topToken = token;
+        const possibleToken = tokenFromDetails || topToken || (cardDetails && cardDetails.cardNumber && String(cardDetails.cardNumber).startsWith('tok_') ? cardDetails.cardNumber : null);
+
+        if (!paymentMethodObj && possibleToken) {
+          paymentMethodObj = await stripe.paymentMethods.create({ type: 'card', card: { token: possibleToken } });
+        }
+
+        // 3) If still no paymentMethodObj, but raw numeric card details were provided, create a token then payment method
+        if (!paymentMethodObj && cardDetails && cardDetails.cardNumber && /^\d{12,19}$/.test(cardDetails.cardNumber.replace(/\s/g, ''))) {
+          const tokenPayload = { card: {
+            number: cardDetails.cardNumber.replace(/\s/g, ''),
+            exp_month: parseInt(cardDetails.expiryMonth),
+            exp_year: parseInt(cardDetails.expiryYear),
+            cvc: cardDetails.cvv,
+            name: cardDetails.cardholderName || 'Test User'
+          } };
+          if (billingAddress) {
+            tokenPayload.card.address_line1 = billingAddress.address;
+            tokenPayload.card.address_line2 = billingAddress.apartment || null;
+            tokenPayload.card.address_city = billingAddress.city;
+            tokenPayload.card.address_state = billingAddress.state;
+            tokenPayload.card.address_zip = billingAddress.zipCode;
+            tokenPayload.card.address_country = billingAddress.country;
+          }
+
+          const tokenObj = await stripe.tokens.create(tokenPayload);
+          const pmCreatePayload = { type: 'card', card: { token: tokenObj.id } };
+          if (email || phone || cardDetails.cardholderName || billingAddress) {
+            pmCreatePayload.billing_details = {
+              name: cardDetails.cardholderName,
+              email: email || undefined,
+              phone: phone || undefined,
+              address: billingAddress ? {
+                line1: billingAddress.address,
+                line2: billingAddress.apartment || null,
+                city: billingAddress.city,
+                state: billingAddress.state,
+                postal_code: billingAddress.zipCode,
+                country: billingAddress.country,
+              } : undefined
+            };
+          }
+          paymentMethodObj = await stripe.paymentMethods.create(pmCreatePayload);
+        }
+
+        if (!paymentMethodObj) {
+          return res.status(400).json({ success: false, error: 'No valid card source provided (token, paymentMethodId or card details required)' });
+        }
+
+        // Store card details (last 4 digits and brand only - PCI compliant)
+        cardLast4 = paymentMethodObj.card?.last4 || null;
+        cardBrand = paymentMethodObj.card?.brand || null;
+
+        // Create payment intent - validate amount first to avoid NaN being sent to Stripe
+        const stripeAmount = Math.round(Number(total) * 100);
+        if (!Number.isFinite(stripeAmount) || isNaN(stripeAmount)) {
+          console.error('Invalid payment amount calculated:', total);
+          return res.status(400).json({ success: false, error: 'Invalid total amount for payment' });
+        }
+
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: stripeAmount,
+          currency: 'usd',
+          payment_method_types: ['card'],
+          payment_method: paymentMethodObj.id,
+          confirm: true,
+          description: `Order for ${customerName || email || 'customer'}`,
+          receipt_email: email || undefined,
+          metadata: {
+            userId: userId ? String(userId) : '',
+            cartId: cart._id ? String(cart._id) : '',
+            sessionId: sessionId || '',
+            customerEmail: email || '',
+            orderTotal: total.toFixed(2),
+          },
+        });
+
+        paymentIntentId = paymentIntent.id;
+        paymentStatus = paymentIntent.status === 'succeeded' ? 'completed' : 'failed';
+
+        if (paymentIntent.status !== 'succeeded') {
+          return res.status(400).json({ success: false, error: 'Payment failed. Please check your card details and try again.', paymentStatus: paymentIntent.status });
+        }
+      } catch (stripeError) {
+        console.error('Stripe payment error:', stripeError);
+        return res.status(400).json({ success: false, error: stripeError.message || 'Payment processing failed', details: stripeError.type || null });
+      }
+    } else if (effectivePaymentMethod === 'affirm') {
+      // Create Affirm checkout session
+      try {
+        const affirmSession = await stripe.checkout.sessions.create({
+          payment_method_types: ['affirm'],
+          line_items: orderProducts.map(item => ({
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name: `Product ${item.productId}`,
+              },
+              unit_amount: Math.round(item.price * 100),
+            },
+            quantity: item.quantity,
+          })),
+          mode: 'payment',
+          success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${process.env.CLIENT_URL}/payment/cancel`,
+        });
+
+        return res.json({
+          success: true,
+          affirmCheckoutUrl: affirmSession.url,
+          sessionId: affirmSession.id,
+        });
+      } catch (affirmError) {
+        console.error("Affirm checkout error:", affirmError);
+        return res.status(400).json({ 
+          success: false,
+          error: "Affirm checkout failed",
+          details: affirmError.message
+        });
+      }
+    }
+
+    // === ORDER CREATION ===
+    
+    const order = new Order({
+      orderId: require('uuid').v1(),
+      customer: userId,
+      products: orderProducts,
+      total: total,
+      subtotal: subtotal,
+      discount: discountAmount,
+      coupon: cart.coupon || null,
+      paymentDetails: {
+        method: paymentMethod,
+        stripePaymentIntentId: paymentIntentId,
+        status: paymentStatus,
+        cardLast4: cardLast4, // Only last 4 digits (PCI compliant)
+        cardBrand: cardBrand, // Card brand (Visa, Mastercard, etc.)
+      },
+      billingAddress: {
+        firstName: billingAddress.firstName,
+        lastName: billingAddress.lastName,
+        address: billingAddress.address,
+        apartment: billingAddress.apartment,
+        city: billingAddress.city,
+        state: billingAddress.state,
+        zipCode: billingAddress.zipCode,
+        country: billingAddress.country,
+      },
+      shippingAddress: {
+        firstName: shippingAddress.firstName,
+        lastName: shippingAddress.lastName,
+        address: shippingAddress.address,
+        apartment: shippingAddress.apartment,
+        city: shippingAddress.city,
+        state: shippingAddress.state,
+        zipCode: shippingAddress.zipCode,
+        country: shippingAddress.country,
+      },
+      customerData: {
+        email: email,
+        phone: phone,
+        name: customerName || `${billingAddress.firstName} ${billingAddress.lastName}`,
+      },
+      status: 'Confirmed',
+      paymetmethod: paymentMethod,
+      createdBy: userId,
+      updatedBy: userId,
+      referenceId: require('uuid').v1(),
+    });
+
+    await order.save();
+
+    // Mark cart as checked out
+    cart.isCheckedOut = true;
+    cart.checkoutDate = new Date();
+    cart.orderId = order.orderId;
+    await cart.save();
+
+    // Send confirmation email (optional - implement if email service is configured)
+    // await sendOrderConfirmationEmail(email, order);
+
+    res.json({
+      success: true,
+      message: "Order placed successfully",
+      order: {
+        orderId: order.orderId,
+        total: total,
+        subtotal: subtotal,
+        discount: discountAmount,
+        paymentStatus: paymentStatus,
+        cardLast4: cardLast4,
+        cardBrand: cardBrand,
+      },
+    });
+
+  } catch (err) {
+    console.error("Checkout with payment error:", err);
+    res.status(500).json({ 
+      success: false,
+      error: "Checkout failed",
+      details: err.message 
+    });
+  }
+});
+
 /**
  * Helper function to build comprehensive product description for Stripe
  * @param {Object} product - Product object from database
@@ -1516,28 +2329,58 @@ function buildProductDescription(product, cartItem) {
   // Add product details
   const details = [];
   
-  if (cartItem.selectedVariant && cartItem.selectedVariant !== 'Standard') {
-    details.push(`Variant: ${cartItem.selectedVariant}`);
-  }
-  
-  if (product.material) {
+  // Metal type from customizations
+  if (cartItem.selectedVariant?.customizations?.metalType || cartItem.customizations?.metalType) {
+    const metalType = cartItem.selectedVariant?.customizations?.metalType || cartItem.customizations?.metalType;
+    details.push(`Metal: ${metalType}`);
+  } else if (product.material) {
     details.push(`Material: ${product.material}`);
   }
   
-  if (product.category) {
-    details.push(`Category: ${product.category}`);
+  // Ring size
+  if (cartItem.selectedVariant?.selectedOptions?.ringsize) {
+    details.push(`Size: ${cartItem.selectedVariant.selectedOptions.ringsize}`);
   }
   
+  // Center stone details
+  if (cartItem.selectedVariant?.selectedOptions?.centerStone) {
+    const stone = cartItem.selectedVariant.selectedOptions.centerStone;
+    if (stone.carat) {
+      details.push(`Diamond: ${stone.carat} carat${stone.color ? ', ' + stone.color : ''}${stone.clarity ? ', ' + stone.clarity : ''}`);
+    }
+  }
+  
+  // Engraving details - prominently show it's FREE
+  if (cartItem.engravingOptions?.engravingText) {
+    details.push(`✨ FREE Engraving: "${cartItem.engravingOptions.engravingText}"`);
+    if (cartItem.engravingOptions.font) {
+      details.push(`Font: ${cartItem.engravingOptions.font}`);
+    }
+    details.push(`🎁 Complimentary Service - No Extra Charge`);
+  } else if (cartItem.selectedVariant?.selectedOptions?.engraving?.text) {
+    const eng = cartItem.selectedVariant.selectedOptions.engraving;
+    details.push(`✨ FREE Engraving: "${eng.text}"`);
+    if (eng.font) details.push(`Font: ${eng.font}`);
+    if (eng.position) details.push(`Position: ${eng.position}`);
+    details.push(`🎁 Complimentary Service - No Extra Charge`);
+  }
+  
+  // Category
+  if (product.category) {
+    const categoryValue = (product.category.value) ? product.category.value : (typeof product.category === 'string' ? product.category : '');
+    if (categoryValue) {
+      details.push(`Category: ${categoryValue}`);
+    }
+  }
+  
+  // Weight
   if (product.weight) {
     details.push(`Weight: ${product.weight}`);
   }
   
+  // Dimensions
   if (product.dimensions) {
     details.push(`Dimensions: ${product.dimensions}`);
-  }
-  
-  if (cartItem.customization) {
-    details.push(`Custom: ${cartItem.customization}`);
   }
   
   // Combine description with details
@@ -1546,46 +2389,197 @@ function buildProductDescription(product, cartItem) {
   }
   
   // Limit description length for Stripe (max 5000 characters)
-  return description.length > 300 ? description.substring(0, 297) + '...' : description;
+  return description.length > 500 ? description.substring(0, 497) + '...' : description;
 }
 
 /**
- * Helper function to get product images for Stripe
+ * Helper function to get product images for Stripe based on selected variant
  * @param {Object} product - Product object from database
- * @returns {Array} Array of image URLs
+ * @param {Object} selectedVariant - Selected variant with metal/color/shape options
+ * @returns {Array} Array of image URLs prioritizing variant-specific images
  */
-function getProductImages(product) {
-  
+function getProductImages(product, selectedVariant) {
   const images = [];
   
-  // Primary image
-  if (product.imageUrl) {
+  // PRIORITY 1: Get images based on selected center stone SHAPE
+  let selectedShape = null;
+  
+  // Try to get shape from centerStone selection
+  if (selectedVariant?.selectedOptions?.centerStone?.shape || 
+      selectedVariant?.selectedOptions?.centerStone?.shapeValue) {
+    selectedShape = selectedVariant.selectedOptions.centerStone.shape || 
+                   selectedVariant.selectedOptions.centerStone.shapeValue;
+  }
+  // If no shape in selection, try to get from product's stoneConfiguration
+  else if (product.stoneConfiguration?.shapeValue) {
+    selectedShape = product.stoneConfiguration.shapeValue;
+  }
+  // Or try first available shape from product
+  else if (product.availableShapes && product.availableShapes.length > 0) {
+    const firstShape = product.availableShapes[0];
+    selectedShape = firstShape.name || firstShape.shapeCode;
+  }
+  
+  // Normalize shape name to lowercase for matching
+  if (selectedShape && typeof selectedShape === 'string') {
+    selectedShape = selectedShape.toLowerCase().trim();
+    console.log("Looking for images for shape:", selectedShape);
+    
+    // Check if product has images organized by shape (oval, round, pear, cushion, etc.)
+    if (product.images && typeof product.images === 'object' && !Array.isArray(product.images)) {
+      // Try exact match first
+      if (product.images[selectedShape] && Array.isArray(product.images[selectedShape])) {
+        product.images[selectedShape].forEach(img => {
+          if (img && typeof img === 'string' && img.startsWith('http')) {
+            if (!images.includes(img)) {
+              images.push(img);
+              console.log("Added shape-specific image:", img);
+            }
+          }
+        });
+      }
+      
+      // If no exact match, try partial match (e.g., "Round Brilliant" matches "round")
+      if (images.length === 0) {
+        Object.keys(product.images).forEach(shapeKey => {
+          if (shapeKey.toLowerCase().includes(selectedShape) || 
+              selectedShape.includes(shapeKey.toLowerCase())) {
+            if (Array.isArray(product.images[shapeKey])) {
+              product.images[shapeKey].forEach(img => {
+                if (img && typeof img === 'string' && img.startsWith('http')) {
+                  if (!images.includes(img)) {
+                    images.push(img);
+                    console.log("Added partial shape match image:", img);
+                  }
+                }
+              });
+            }
+          }
+        });
+      }
+    }
+  }
+  
+  // If still no images and product.images is an object with shape keys, use first available
+  if (images.length === 0 && product.images && typeof product.images === 'object' && !Array.isArray(product.images)) {
+    const shapeKeys = Object.keys(product.images).filter(key => 
+      Array.isArray(product.images[key]) && product.images[key].length > 0
+    );
+    
+    if (shapeKeys.length > 0) {
+      const firstShapeKey = shapeKeys[0];
+      console.log("Using first available shape images:", firstShapeKey);
+      product.images[firstShapeKey].forEach(img => {
+        if (img && typeof img === 'string' && img.startsWith('http')) {
+          if (!images.includes(img)) {
+            images.push(img);
+          }
+        }
+      });
+    }
+  }
+  
+  // PRIORITY 2: Get images based on selected metal type
+  if (selectedVariant?.selectedOptions?.metaldetail && product.availableMetals) {
+    const selectedMetalId = selectedVariant.selectedOptions.metaldetail.toString();
+    const selectedMetal = product.availableMetals.find(m => 
+      m.metal && m.metal.toString() === selectedMetalId
+    );
+    
+    // If metal has specific images, use them
+    if (selectedMetal) {
+      if (selectedMetal.image) {
+        if (!images.includes(selectedMetal.image)) {
+          images.push(selectedMetal.image);
+        }
+      }
+      if (selectedMetal.images && Array.isArray(selectedMetal.images)) {
+        selectedMetal.images.forEach(img => {
+          if (img && typeof img === 'string' && img.startsWith('http')) {
+            if (!images.includes(img)) {
+              images.push(img);
+            }
+          }
+        });
+      }
+    }
+  }
+  
+  // PRIORITY 3: Try to match metal color images from product images array
+  if (selectedVariant?.customizations?.metalType && product.images && Array.isArray(product.images)) {
+    const metalType = selectedVariant.customizations.metalType.toLowerCase();
+    
+    // Look for images with metal type in the name/path
+    product.images.forEach(img => {
+      if (images.length >= 8) return; // Stripe limit
+      
+      const imgUrl = typeof img === 'string' ? img : img?.url;
+      if (imgUrl && imgUrl.toLowerCase().includes(metalType.toLowerCase())) {
+        if (!images.includes(imgUrl)) {
+          images.push(imgUrl);
+        }
+      }
+    });
+  }
+  
+  // PRIORITY 4: Fallback - Primary image
+  if (product.imageUrl && !images.includes(product.imageUrl)) {
     images.push(product.imageUrl);
   }
   
-  // Additional images
-  if (product.images && Array.isArray(product.images)) {
-    product.images.forEach(img => {
-      if (img && typeof img === 'string') {
-        images.push(img);
-      } else if (img && img.url) {
-        images.push(img.url);
-      }
-    });
+  // PRIORITY 5: Additional images as fallback (if we don't have enough variant-specific images)
+  if (images.length < 3 && product.images) {
+    // Handle array of images
+    if (Array.isArray(product.images)) {
+      product.images.forEach(img => {
+        if (images.length >= 8) return; // Stripe limit
+        
+        if (img && typeof img === 'string') {
+          if (!images.includes(img) && img.startsWith('http')) {
+            images.push(img);
+          }
+        } else if (img && img.url) {
+          if (!images.includes(img.url) && img.url.startsWith('http')) {
+            images.push(img.url);
+          }
+        }
+      });
+    }
+    // Handle object with shape keys - add remaining shapes if needed
+    else if (typeof product.images === 'object') {
+      Object.keys(product.images).forEach(shapeKey => {
+        if (images.length >= 8) return; // Stripe limit
+        
+        if (Array.isArray(product.images[shapeKey])) {
+          product.images[shapeKey].forEach(img => {
+            if (images.length >= 8) return;
+            if (img && typeof img === 'string' && img.startsWith('http')) {
+              if (!images.includes(img)) {
+                images.push(img);
+              }
+            }
+          });
+        }
+      });
+    }
   }
   
-  // Gallery images
-  if (product.gallery && Array.isArray(product.gallery)) {
+  // PRIORITY 6: Gallery images (if still need more)
+  if (images.length < 3 && product.gallery && Array.isArray(product.gallery)) {
     product.gallery.forEach(img => {
+      if (images.length >= 8) return; // Stripe limit
+      
       if (img && typeof img === 'string') {
-        images.push(img);
+        if (!images.includes(img) && img.startsWith('http')) {
+          images.push(img);
+        }
       } else if (img && img.url) {
-        images.push(img.url);
+        if (!images.includes(img.url) && img.url.startsWith('http')) {
+          images.push(img.url);
+        }
       }
     });
   }
-  
-
   
   // Limit to 8 images (Stripe limit) and return only valid URLs
   return images
@@ -2137,6 +3131,643 @@ router.post("/cancel-pending-checkout", async (req, res) => {
       success: false,
       message: "Failed to cancel pending checkout",
       error: err.message
+    });
+  }
+});
+
+// New Checkout Endpoint - Checkout with Card Payment
+router.post("/checkout-with-payment", async (req, res) => {
+  try {
+    const { 
+      sessionId, 
+      userId, 
+      shippingDetails,
+      billingAddress,
+      shippingAddress,
+      cardDetails,
+      paymentMethod = 'card' // 'card' or 'affirm'
+    } = req.body;
+
+    // === VALIDATION ===
+    
+    // 1. Basic validation
+    if (!sessionId || !userId) {
+      return res.status(400).json({ 
+        success: false,
+        error: "SessionId and userId are required" 
+      });
+    }
+
+    // 2. Payment method validation
+    if (!['card', 'affirm'].includes(paymentMethod)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid payment method. Must be 'card' or 'affirm'" 
+      });
+    }
+
+    // 3. Card details validation (only for card payment)
+    if (paymentMethod === 'card') {
+      if (!cardDetails) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card details are required for card payment" 
+        });
+      }
+
+      const { cardNumber, expiryMonth, expiryYear, cvv, cardholderName } = cardDetails;
+
+      // Card number validation
+      if (!cardNumber || !/^\d{13,19}$/.test(cardNumber.replace(/\s/g, ''))) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid card number. Must be 13-19 digits" 
+        });
+      }
+
+      // Expiry validation
+      if (!expiryMonth || !expiryYear) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card expiry month and year are required" 
+        });
+      }
+
+      const expMonth = parseInt(expiryMonth);
+      const expYear = parseInt(expiryYear);
+      const currentYear = new Date().getFullYear();
+      const currentMonth = new Date().getMonth() + 1;
+
+      if (expMonth < 1 || expMonth > 12) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid expiry month. Must be between 1 and 12" 
+        });
+      }
+
+      if (expYear < currentYear || (expYear === currentYear && expMonth < currentMonth)) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card has expired" 
+        });
+      }
+
+      // CVV validation
+      if (!cvv || !/^\d{3,4}$/.test(cvv)) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid CVV. Must be 3 or 4 digits" 
+        });
+      }
+
+      // Cardholder name validation
+      if (!cardholderName || cardholderName.trim().length < 2) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Cardholder name is required" 
+        });
+      }
+    }
+
+    // 4. Billing address validation
+    if (!billingAddress) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Billing address is required" 
+      });
+    }
+
+    const requiredBillingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country'];
+    for (const field of requiredBillingFields) {
+      if (!billingAddress[field] || billingAddress[field].trim() === '') {
+        return res.status(400).json({ 
+          success: false,
+          error: `Billing address ${field} is required` 
+        });
+      }
+    }
+
+    // Email and phone validation
+    if (!billingAddress.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingAddress.email)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Valid billing email is required" 
+      });
+    }
+
+    if (!billingAddress.phone || !/^\+?[\d\s\-()]{10,}$/.test(billingAddress.phone)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Valid billing phone number is required" 
+      });
+    }
+
+    // Zip code validation for US
+    if (billingAddress.country.toUpperCase() === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid US zip code format" 
+      });
+    }
+
+    // 5. Shipping address validation
+    if (!shippingAddress) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Shipping address is required" 
+      });
+    }
+
+    const requiredShippingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country'];
+    for (const field of requiredShippingFields) {
+      if (!shippingAddress[field] || shippingAddress[field].trim() === '') {
+        return res.status(400).json({ 
+          success: false,
+          error: `Shipping address ${field} is required` 
+        });
+      }
+    }
+
+    // Shipping phone validation
+    if (!shippingAddress.phone || !/^\+?[\d\s\-()]{10,}$/.test(shippingAddress.phone)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Valid shipping phone number is required" 
+      });
+    }
+
+    // Zip code validation for US shipping
+    if (shippingAddress.country.toUpperCase() === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid US shipping zip code format" 
+      });
+    }
+
+    // === CART PROCESSING ===
+
+    // Find cart and populate customer data
+    const cart = await Cart.findOne({ 
+      sessionId, 
+      userId, 
+      isCheckedOut: false 
+    });
+
+    if (!cart) {
+      return res.status(404).json({ 
+        success: false,
+        error: "Cart not found" 
+      });
+    }
+
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Cart is empty" 
+      });
+    }
+
+    // Get user data
+    const customer = await User.findById(userId);
+    
+    console.log(`\n=== CHECKOUT WITH PAYMENT ===`);
+    console.log(`User: ${customer?.name || customer?.email}`);
+    console.log(`Payment Method: ${paymentMethod}`);
+    console.log(`Cart Items: ${cart.items.length}`);
+
+    // Auto-apply category coupons if no coupon is applied
+    if (!cart.coupon || !cart.coupon.code) {
+      await autoApplyCategoryCoupons(cart, Product);
+      const updatedCart = await Cart.findById(cart._id);
+      if (updatedCart && updatedCart.coupon && updatedCart.coupon.code) {
+        cart.coupon = updatedCart.coupon;
+        console.log("Auto-applied coupon:", cart.coupon);
+      }
+    }
+
+    // Calculate cart totals with variant pricing
+    const updatedItems = [];
+    let subtotalAmount = 0;
+
+    for (let item of cart.items) {
+      const product = await Jewelry.findById(item.productId);
+      if (!product) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Product not found: ${item.productId}` 
+        });
+      }
+
+      let finalPrice = item.priceAtTime || product.price;
+      
+      // Calculate variant-specific pricing if metaldetail is selected
+      if (item.selectedVariant?.selectedOptions?.metaldetail && product.availableMetals) {
+        const selectedMetalId = item.selectedVariant.selectedOptions.metaldetail;
+        const selectedMetal = product.availableMetals.find(m => 
+          m.metal && m.metal.toString() === selectedMetalId.toString()
+        );
+        
+        if (selectedMetal && selectedMetal.price) {
+          finalPrice = selectedMetal.price;
+        }
+      }
+
+      if (!finalPrice || isNaN(finalPrice) || finalPrice <= 0) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Invalid price for product: ${product.title || product._id}` 
+        });
+      }
+
+      item.priceAtTime = finalPrice;
+      const itemTotal = finalPrice * item.quantity;
+      subtotalAmount += itemTotal;
+
+      updatedItems.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        priceAtTime: finalPrice,
+        selectedVariant: item.selectedVariant,
+        engravingOptions: item.engravingOptions,
+        productDetails: {
+          title: product.title || product.name,
+          name: product.name || product.title,
+          description: product.description,
+          images: product.images || [],
+          category: product.category,
+          material: product.material,
+          price: finalPrice
+        },
+        imageUrl: (product.images && product.images.length > 0) ? product.images[0] : null
+      });
+    }
+
+    // Apply coupon discount
+    let totalAmount = subtotalAmount;
+    let discountAmount = 0;
+    let coupon = null;
+
+    if (cart.coupon && cart.coupon.code) {
+      coupon = await Coupon.findOne({ 
+        couponCode: cart.coupon.code, 
+        isActive: true 
+      });
+
+      if (coupon) {
+        const isValidCoupon = await validateCouponForCart(coupon, cart, Product);
+        
+        if (isValidCoupon.valid) {
+          if (coupon.discountType === 'Percentage') {
+            discountAmount = (subtotalAmount * coupon.discountValue) / 100;
+          } else if (coupon.discountType === 'Flat') {
+            discountAmount = Math.min(coupon.discountValue, subtotalAmount);
+          }
+          
+          totalAmount = subtotalAmount - discountAmount;
+          cart.coupon.discountAmount = discountAmount;
+        }
+      }
+    }
+
+    console.log(`Subtotal: $${subtotalAmount.toFixed(2)}`);
+    console.log(`Discount: $${discountAmount.toFixed(2)}`);
+    console.log(`Total: $${totalAmount.toFixed(2)}`);
+
+    // === STRIPE PAYMENT PROCESSING ===
+
+    let paymentIntentId = null;
+    let paymentMethodId = null;
+    let last4 = null;
+    let cardBrand = null;
+
+    if (paymentMethod === 'card') {
+      // Create Stripe payment method with card details
+      try {
+        const rawNumber = (cardDetails.cardNumber || '').toString();
+        const isTestToken = rawNumber.startsWith('tok_');
+        const isPaymentMethodId = rawNumber.startsWith('pm_');
+
+        // Validate total amount before calling Stripe
+        const stripeAmount = Math.round(Number(totalAmount) * 100);
+        if (!Number.isFinite(stripeAmount) || isNaN(stripeAmount)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid total amount for payment'
+          });
+        }
+
+        let paymentMethodResponse;
+
+        // Handle Stripe test tokens (tok_...) or pre-created payment method IDs (pm_...)
+        if (isTestToken) {
+          paymentMethodResponse = await stripe.paymentMethods.create({
+            type: 'card',
+            card: { token: rawNumber },
+            billing_details: {
+              name: cardDetails.cardholderName,
+              email: billingAddress.email,
+              phone: billingAddress.phone
+            }
+          });
+        } else if (isPaymentMethodId) {
+          // Use existing payment method ID
+          paymentMethodResponse = await stripe.paymentMethods.retrieve(rawNumber);
+        } else {
+          // Parse expiry month/year and validate
+          const expMonth = parseInt(cardDetails.expiryMonth, 10);
+          const expYear = parseInt(cardDetails.expiryYear, 10);
+
+          if (isNaN(expMonth) || isNaN(expYear)) {
+            return res.status(400).json({
+              success: false,
+              error: 'Invalid card expiry month or year'
+            });
+          }
+
+          paymentMethodResponse = await stripe.paymentMethods.create({
+            type: 'card',
+            card: {
+              number: rawNumber.replace(/\s/g, ''),
+              exp_month: expMonth,
+              exp_year: expYear,
+              cvc: cardDetails.cvv
+            },
+            billing_details: {
+              name: cardDetails.cardholderName,
+              email: billingAddress.email,
+              phone: billingAddress.phone,
+              address: {
+                line1: billingAddress.address1,
+                line2: billingAddress.address2 || null,
+                city: billingAddress.city,
+                state: billingAddress.state,
+                postal_code: billingAddress.zipCode,
+                country: billingAddress.country
+              }
+            }
+          });
+        }
+
+        paymentMethodId = paymentMethodResponse.id;
+        last4 = paymentMethodResponse.card?.last4 || null;
+        cardBrand = paymentMethodResponse.card?.brand || null;
+
+        console.log(`Payment Method Created: ${paymentMethodId} (${cardBrand} ending in ${last4})`);
+
+        // Create payment intent - ensure amount is valid integer cents
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: stripeAmount, // integer cents
+          currency: 'usd',
+          payment_method: paymentMethodId,
+          confirm: true,
+          automatic_payment_methods: {
+            enabled: true,
+            allow_redirects: 'never'
+          },
+          metadata: {
+            cartId: cart._id.toString(),
+            userId: userId.toString(),
+            sessionId: sessionId,
+            subtotal: subtotalAmount.toFixed(2),
+            discount: discountAmount.toFixed(2),
+            total: totalAmount.toFixed(2),
+            couponCode: cart.coupon?.code || 'none'
+          },
+          description: `Order for ${customer?.name || billingAddress.firstName + ' ' + billingAddress.lastName}`,
+          receipt_email: billingAddress.email,
+          shipping: {
+            name: `${shippingAddress.firstName} ${shippingAddress.lastName}`,
+            phone: shippingAddress.phone,
+            address: {
+              line1: shippingAddress.address1,
+              line2: shippingAddress.address2 || null,
+              city: shippingAddress.city,
+              state: shippingAddress.state,
+              postal_code: shippingAddress.zipCode,
+              country: shippingAddress.country
+            }
+          }
+        });
+
+        paymentIntentId = paymentIntent.id;
+
+        console.log(`Payment Intent Created: ${paymentIntentId} - Status: ${paymentIntent.status}`);
+
+        if (paymentIntent.status !== 'succeeded') {
+          return res.status(400).json({ 
+            success: false,
+            error: "Payment failed. Please check your card details and try again.",
+            paymentStatus: paymentIntent.status
+          });
+        }
+
+      } catch (stripeError) {
+        console.error("Stripe payment error:", stripeError);
+        return res.status(400).json({ 
+          success: false,
+          error: stripeError.message || "Payment processing failed",
+          type: stripeError.type
+        });
+      }
+    } else if (paymentMethod === 'affirm') {
+      // For Affirm, we'll create a checkout session similar to the original implementation
+      try {
+        const sessionConfig = {
+          payment_method_types: ["affirm"],
+          line_items: updatedItems.map(item => ({
+            price_data: {
+              currency: "usd",
+              product_data: {
+                name: item.productDetails.title,
+                description: item.productDetails.description,
+                images: Array.isArray(item.productDetails.images) ? item.productDetails.images.slice(0, 8) : []
+              },
+              unit_amount: Math.round(item.priceAtTime * 100)
+            },
+            quantity: item.quantity
+          })),
+          mode: "payment",
+          success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${process.env.CLIENT_URL}/payment/cancel?session_id={CHECKOUT_SESSION_ID}`,
+          customer_email: billingAddress.email,
+          metadata: {
+            cartId: cart._id.toString(),
+            userId: userId.toString(),
+            sessionId: sessionId,
+            paymentMethod: 'affirm'
+          }
+        };
+
+        const session = await stripe.checkout.sessions.create(sessionConfig);
+
+        // For Affirm, return the checkout URL
+        return res.json({ 
+          success: true,
+          paymentMethod: 'affirm',
+          checkoutUrl: session.url,
+          sessionId: session.id,
+          message: "Redirecting to Affirm checkout..."
+        });
+
+      } catch (stripeError) {
+        console.error("Affirm checkout error:", stripeError);
+        return res.status(400).json({ 
+          success: false,
+          error: stripeError.message || "Affirm checkout creation failed"
+        });
+      }
+    }
+
+    // === CREATE ORDER ===
+
+    const order = new Order({
+      orderId: require('uuid').v1(),
+      referenceId: require('uuid').v1(),
+      customer: userId,
+      products: updatedItems,
+      total: totalAmount,
+      subtotal: subtotalAmount,
+      discount: discountAmount,
+      coupon: cart.coupon || null,
+      shippingDetails: shippingDetails || {
+        estimatedDeliveryDays: 5,
+        shippingMethod: 'Standard',
+        shippingCost: 0
+      },
+      paymentMethod: paymentMethod,
+      status: 'Confirmed',
+      paymentStatus: 'paid',
+      paymentDetails: {
+        stripePaymentIntentId: paymentIntentId,
+        paymentMethod: paymentMethod,
+        amountPaid: totalAmount,
+        currency: 'usd',
+        paymentStatus: 'succeeded',
+        paymentConfirmedAt: new Date(),
+        
+        // Card details (only last 4 and brand, NEVER full number)
+        cardLast4: last4,
+        cardBrand: cardBrand,
+        
+        // Billing address
+        billingAddress: {
+          line1: billingAddress.address1,
+          line2: billingAddress.address2 || null,
+          city: billingAddress.city,
+          state: billingAddress.state,
+          postal_code: billingAddress.zipCode,
+          country: billingAddress.country
+        },
+        
+        // Shipping address
+        shippingAddress: {
+          line1: shippingAddress.address1,
+          line2: shippingAddress.address2 || null,
+          city: shippingAddress.city,
+          state: shippingAddress.state,
+          postal_code: shippingAddress.zipCode,
+          country: shippingAddress.country
+        },
+        
+        // Customer details
+        customerEmail: billingAddress.email,
+        customerName: `${billingAddress.firstName} ${billingAddress.lastName}`,
+        customerPhone: billingAddress.phone,
+        
+        paymentSource: 'direct_card_payment'
+      },
+      customerData: {
+        email: billingAddress.email,
+        name: `${billingAddress.firstName} ${billingAddress.lastName}`,
+        phone: billingAddress.phone
+      },
+      createdBy: userId,
+      updatedBy: userId,
+      createdOn: new Date(),
+      updatedOn: new Date()
+    });
+
+    await order.save();
+
+    console.log(`Order Created: ${order.orderId}`);
+
+    // Mark cart as checked out
+    cart.isCheckedOut = true;
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    // Send confirmation email
+    if (customer && customer.email) {
+      try {
+        await emailService.sendEmail(
+          customer.email,
+          `Order Confirmation #${order.orderId} - Celora Jewelry`,
+          'order-confirmed-new',
+          {
+            customerName: billingAddress.firstName || customer.name || 'Valued Customer',
+            orderId: order.orderId,
+            orderDate: new Date().toLocaleDateString(),
+            formattedTotal: '$' + totalAmount.toFixed(2),
+            subtotal: '$' + subtotalAmount.toFixed(2),
+            discount: discountAmount > 0 ? '$' + discountAmount.toFixed(2) : null,
+            couponCode: cart.coupon?.code || null,
+            status: 'Confirmed',
+            products: updatedItems.map(item => ({
+              productTitle: item.productDetails.title,
+              quantity: item.quantity,
+              formattedPrice: '$' + item.priceAtTime.toFixed(2),
+              formattedItemTotal: '$' + (item.priceAtTime * item.quantity).toFixed(2)
+            })),
+            shippingAddress: `${shippingAddress.address1}, ${shippingAddress.city}, ${shippingAddress.state} ${shippingAddress.zipCode}`,
+            trackOrderUrl: `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/track-order/${order.orderId}`
+          }
+        );
+        console.log("Confirmation email sent");
+      } catch (emailError) {
+        console.error("Email error:", emailError);
+      }
+    }
+
+    res.json({ 
+      success: true,
+      message: "Order placed successfully",
+      order: {
+        orderId: order.orderId,
+        total: totalAmount,
+        subtotal: subtotalAmount,
+        discount: discountAmount,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        paymentMethod: paymentMethod,
+        cardLast4: last4,
+        cardBrand: cardBrand
+      },
+      billingAddress: {
+        firstName: billingAddress.firstName,
+        lastName: billingAddress.lastName,
+        address1: billingAddress.address1,
+        city: billingAddress.city,
+        state: billingAddress.state,
+        zipCode: billingAddress.zipCode,
+        country: billingAddress.country
+      },
+      shippingAddress: {
+        firstName: shippingAddress.firstName,
+        lastName: shippingAddress.lastName,
+        address1: shippingAddress.address1,
+        city: shippingAddress.city,
+        state: shippingAddress.state,
+        zipCode: shippingAddress.zipCode,
+        country: shippingAddress.country
+      }
+    });
+
+  } catch (err) {
+    console.error("Checkout with payment error:", err);
+    res.status(500).json({ 
+      success: false,
+      error: "Checkout failed",
+      details: err.message 
     });
   }
 });

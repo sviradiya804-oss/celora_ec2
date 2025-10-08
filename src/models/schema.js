@@ -181,6 +181,42 @@ const schemas = {
       enum: ['pending', 'paid', 'failed', 'refunded'],
       default: 'pending'
     },
+    // Customer addresses
+    billingAddress: {
+      firstName: { type: String },
+      lastName: { type: String },
+      address: { type: String },
+      apartment: { type: String },
+      city: { type: String },
+      state: { type: String },
+      zipCode: { type: String },
+      country: { type: String }
+    },
+    shippingAddress: {
+      firstName: { type: String },
+      lastName: { type: String },
+      address: { type: String },
+      apartment: { type: String },
+      city: { type: String },
+      state: { type: String },
+      zipCode: { type: String },
+      country: { type: String }
+    },
+    // Customer contact data
+    customerData: {
+      email: { type: String },
+      phone: { type: String },
+      name: { type: String }
+    },
+    // Discount information
+    discount: { type: Number },
+    subtotal: { type: Number },
+    coupon: {
+      code: { type: String },
+      discountType: { type: String },
+      discountValue: { type: Number },
+      discount: { type: Number }
+    },
     paymentDetails: {
       // Stripe identifiers
       stripeSessionId: { type: String },
@@ -192,8 +228,12 @@ const schemas = {
       currency: { type: String, default: 'usd' },
 
       // Payment method information
-      paymentMethod: { type: String }, // 'card', 'bank_transfer', etc.
+      paymentMethod: { type: String }, // 'card', 'affirm', 'bank_transfer', etc.
       paymentMethodDetails: { type: mongoose.Schema.Types.Mixed }, // Detailed payment method info from Stripe
+      
+      // Card details (only last 4 and brand, NEVER store full card number)
+      cardLast4: { type: String },
+      cardBrand: { type: String }, // 'visa', 'mastercard', 'amex', etc.
 
       // Payment status and timing
       paymentStatus: { type: String },
@@ -274,6 +314,17 @@ const schemas = {
     coupon: {
       code: { type: String },
       discount: { type: Number }
+    },
+    shippingDetails: {
+      estimatedDeliveryDays: { type: Number }, // Number of days for delivery
+      deliveryDateRange: {
+        start: { type: Date }, // Earliest delivery date
+        end: { type: Date } // Latest delivery date
+      },
+      shippingMethod: { type: String }, // e.g., 'Standard', 'Express', 'Overnight'
+      shippingCost: { type: Number, default: 0 }, // Cost of shipping
+      trackingNumber: { type: String }, // To be added later when shipped
+      carrier: { type: String } // e.g., 'FedEx', 'UPS', 'USPS'
     },
     createdOn: { type: Date, default: Date.now },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -2341,16 +2392,19 @@ const schemas = {
               position: { type: String }
             }
           },
-          customizations: {
-            metalType: { type: String },
-            gemstoneUpgrade: { type: Boolean }
-          }
-        },
-        priceAtTime: { type: Number } // Lock-in price (historical)
-      }
-    ],
-
-    coupon: {
+        customizations: {
+          metalType: { type: String },
+          gemstoneUpgrade: { type: Boolean }
+        }
+      },
+      // Engraving options (only 2 fields as per requirements)
+      engravingOptions: {
+        engravingText: { type: String },
+        font: { type: String }
+      },
+      priceAtTime: { type: Number } // Lock-in price (historical)
+    }
+  ],    coupon: {
       code: { type: String },
       discount: { type: Number, default: 0 }
     },
