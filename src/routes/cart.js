@@ -1618,6 +1618,468 @@ router.post("/checkout", async (req, res) => {
   }
 });
 
+// Checkout with direct card payment (no Stripe redirect)
+router.post("/checkout-with-payment", async (req, res) => {
+  try {
+    const { 
+      sessionId, 
+      userId, 
+      paymentMethod, 
+      cardDetails, 
+      billingAddress, 
+      shippingAddress,
+      email,
+      phone,
+      customerName
+    } = req.body;
+
+    // === VALIDATION ===
+    
+    // Required fields validation
+    if (!sessionId || !userId) {
+      return res.status(400).json({ 
+        success: false,
+        error: "SessionId and userId are required" 
+      });
+    }
+
+    if (!email || !phone) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Email and phone are required" 
+      });
+    }
+
+    // Email validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid email format" 
+      });
+    }
+
+    // Phone validation (US format)
+    const phoneRegex = /^[\d\s\-\+\(\)]+$/;
+    if (!phoneRegex.test(phone) || phone.replace(/\D/g, '').length < 10) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid phone number. Must be at least 10 digits" 
+      });
+    }
+
+    // Payment method validation
+    if (!paymentMethod || !['card', 'affirm'].includes(paymentMethod)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid payment method. Must be 'card' or 'affirm'" 
+      });
+    }
+
+    // Card validation (for card payments)
+    if (paymentMethod === 'card') {
+      if (!cardDetails) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card details are required for card payment" 
+        });
+      }
+
+      const { cardNumber, expiryMonth, expiryYear, cvv, cardholderName } = cardDetails;
+
+      // Card number validation (13-19 digits OR Stripe test token OR payment method ID)
+      const isTestToken = cardNumber && cardNumber.startsWith('tok_');
+      const isPaymentMethodId = cardNumber && cardNumber.startsWith('pm_');
+      
+      if (!cardNumber || (!isTestToken && !isPaymentMethodId && !/^\d{13,19}$/.test(cardNumber.replace(/\s/g, '')))) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token" 
+        });
+      }
+
+      // Skip detailed validation for test tokens and payment method IDs
+      if (!isTestToken && !isPaymentMethodId) {
+        // Expiry validation
+        const currentYear = new Date().getFullYear();
+        const currentMonth = new Date().getMonth() + 1;
+        
+        if (!expiryMonth || !expiryYear || expiryMonth < 1 || expiryMonth > 12) {
+          return res.status(400).json({ 
+            success: false,
+            error: "Invalid expiry month" 
+          });
+        }
+
+        if (expiryYear < currentYear || (expiryYear === currentYear && expiryMonth < currentMonth)) {
+          return res.status(400).json({ 
+            success: false,
+            error: "Card has expired" 
+          });
+        }
+
+        // CVV validation (3-4 digits)
+        if (!cvv || !/^\d{3,4}$/.test(cvv)) {
+          return res.status(400).json({ 
+            success: false,
+            error: "Invalid CVV. Must be 3 or 4 digits" 
+          });
+        }
+      }
+
+      // Cardholder name validation
+      if (!cardholderName || cardholderName.trim().length < 2) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Cardholder name is required" 
+        });
+      }
+    }
+
+    // Billing address validation
+    if (!billingAddress) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Billing address is required" 
+      });
+    }
+
+    const requiredBillingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+    for (const field of requiredBillingFields) {
+      if (!billingAddress[field] || billingAddress[field].trim().length === 0) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Billing address ${field} is required` 
+        });
+      }
+    }
+
+    // Zip code validation (US format: 5 digits or 5+4 digits)
+    if (billingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid US zip code format. Must be 5 digits or 5+4 digits" 
+      });
+    }
+
+    // Shipping address validation
+    if (!shippingAddress) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Shipping address is required" 
+      });
+    }
+
+    const requiredShippingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+    for (const field of requiredShippingFields) {
+      if (!shippingAddress[field] || shippingAddress[field].trim().length === 0) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Shipping address ${field} is required` 
+        });
+      }
+    }
+
+    // Zip code validation for shipping (US format)
+    if (shippingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid shipping zip code format. Must be 5 digits or 5+4 digits" 
+      });
+    }
+
+    // === CART RETRIEVAL ===
+    
+    const cart = await Cart.findOne({ 
+      sessionId, 
+      userId, 
+      isCheckedOut: false 
+    });
+
+    if (!cart) {
+      return res.status(404).json({ 
+        success: false,
+        error: "Cart not found" 
+      });
+    }
+
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Cart is empty" 
+      });
+    }
+
+    // === PRICE CALCULATION ===
+    
+    let subtotal = 0;
+    const orderProducts = [];
+
+    for (const item of cart.items) {
+      const product = await Jewelry.findById(item.productId);
+      if (!product) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Product not found: ${item.productId}` 
+        });
+      }
+
+      const itemPrice = item.priceAtTime || product.price;
+      const itemTotal = itemPrice * item.quantity;
+      subtotal += itemTotal;
+
+      orderProducts.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        price: itemPrice,
+        total: itemTotal,
+        selectedVariant: item.selectedVariant,
+        engravingOptions: item.engravingOptions
+      });
+    }
+
+    // Apply coupon discount
+    let discountAmount = 0;
+    if (cart.coupon && cart.coupon.code) {
+      const coupon = await Coupon.findOne({ 
+        couponCode: cart.coupon.code, 
+        isActive: true 
+      });
+
+      if (coupon) {
+        if (coupon.discountType === 'Percentage') {
+          discountAmount = (subtotal * coupon.discountValue) / 100;
+        } else if (coupon.discountType === 'Flat') {
+          discountAmount = Math.min(coupon.discountValue, subtotal);
+        }
+      }
+    }
+
+    const total = Math.max(0, subtotal - discountAmount);
+
+    // === STRIPE PAYMENT PROCESSING ===
+    
+    let paymentIntentId = null;
+    let paymentStatus = 'pending';
+    let cardLast4 = null;
+    let cardBrand = null;
+
+    if (paymentMethod === 'card') {
+      try {
+        let paymentMethodObj;
+        
+        // Check if payment method ID is provided (for frontend integration)
+        if (cardDetails.paymentMethodId) {
+          // Use pre-created payment method (created by Stripe Elements on frontend)
+          paymentMethodObj = await stripe.paymentMethods.retrieve(cardDetails.paymentMethodId);
+        } else if (cardDetails.cardNumber.startsWith('tok_')) {
+          // Handle Stripe test tokens directly
+          // Create payment method from test token
+          paymentMethodObj = await stripe.paymentMethods.create({
+            type: 'card',
+            card: {
+              token: cardDetails.cardNumber,
+            },
+          });
+        } else {
+          // For testing: Create token from raw card details
+          // Note: This requires raw card data access enabled in Stripe dashboard
+          const token = await stripe.tokens.create({
+            card: {
+              number: cardDetails.cardNumber.replace(/\s/g, ''),
+              exp_month: parseInt(cardDetails.expiryMonth),
+              exp_year: parseInt(cardDetails.expiryYear),
+              cvc: cardDetails.cvv,
+              name: cardDetails.cardholderName || 'Test User',
+              address_line1: billingAddress.address,
+              address_line2: billingAddress.apartment || null,
+              address_city: billingAddress.city,
+              address_state: billingAddress.state,
+              address_zip: billingAddress.zipCode,
+              address_country: billingAddress.country,
+            },
+          });
+
+          // Create payment method from token
+          paymentMethodObj = await stripe.paymentMethods.create({
+            type: 'card',
+            card: {
+              token: token.id,
+            },
+            billing_details: {
+              name: cardDetails.cardholderName,
+              email: email,
+              phone: phone,
+              address: {
+                line1: billingAddress.address,
+                line2: billingAddress.apartment || null,
+                city: billingAddress.city,
+                state: billingAddress.state,
+                postal_code: billingAddress.zipCode,
+                country: billingAddress.country,
+              },
+            },
+          });
+        }
+
+        // Store card details (last 4 digits and brand only - PCI compliant)
+        cardLast4 = paymentMethodObj.card.last4;
+        cardBrand = paymentMethodObj.card.brand;
+
+        // Create payment intent
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: Math.round(total * 100), // Convert to cents
+          currency: 'usd',
+          payment_method: paymentMethodObj.id,
+          confirm: true,
+          description: `Order for ${customerName || email}`,
+          receipt_email: email,
+          metadata: {
+            userId: userId.toString(),
+            cartId: cart._id.toString(),
+            sessionId: sessionId,
+            customerEmail: email,
+            orderTotal: total.toFixed(2),
+          },
+        });
+
+        paymentIntentId = paymentIntent.id;
+        paymentStatus = paymentIntent.status === 'succeeded' ? 'completed' : 'failed';
+
+        if (paymentIntent.status !== 'succeeded') {
+          return res.status(400).json({ 
+            success: false,
+            error: "Payment failed. Please check your card details and try again.",
+            paymentStatus: paymentIntent.status
+          });
+        }
+      } catch (stripeError) {
+        console.error("Stripe payment error:", stripeError);
+        return res.status(400).json({ 
+          success: false,
+          error: stripeError.message || "Payment processing failed",
+          details: stripeError.type
+        });
+      }
+    } else if (paymentMethod === 'affirm') {
+      // Create Affirm checkout session
+      try {
+        const affirmSession = await stripe.checkout.sessions.create({
+          payment_method_types: ['affirm'],
+          line_items: orderProducts.map(item => ({
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name: `Product ${item.productId}`,
+              },
+              unit_amount: Math.round(item.price * 100),
+            },
+            quantity: item.quantity,
+          })),
+          mode: 'payment',
+          success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${process.env.CLIENT_URL}/payment/cancel`,
+        });
+
+        return res.json({
+          success: true,
+          affirmCheckoutUrl: affirmSession.url,
+          sessionId: affirmSession.id,
+        });
+      } catch (affirmError) {
+        console.error("Affirm checkout error:", affirmError);
+        return res.status(400).json({ 
+          success: false,
+          error: "Affirm checkout failed",
+          details: affirmError.message
+        });
+      }
+    }
+
+    // === ORDER CREATION ===
+    
+    const order = new Order({
+      orderId: require('uuid').v1(),
+      customer: userId,
+      products: orderProducts,
+      total: total,
+      subtotal: subtotal,
+      discount: discountAmount,
+      coupon: cart.coupon || null,
+      paymentDetails: {
+        method: paymentMethod,
+        stripePaymentIntentId: paymentIntentId,
+        status: paymentStatus,
+        cardLast4: cardLast4, // Only last 4 digits (PCI compliant)
+        cardBrand: cardBrand, // Card brand (Visa, Mastercard, etc.)
+      },
+      billingAddress: {
+        firstName: billingAddress.firstName,
+        lastName: billingAddress.lastName,
+        address: billingAddress.address,
+        apartment: billingAddress.apartment,
+        city: billingAddress.city,
+        state: billingAddress.state,
+        zipCode: billingAddress.zipCode,
+        country: billingAddress.country,
+      },
+      shippingAddress: {
+        firstName: shippingAddress.firstName,
+        lastName: shippingAddress.lastName,
+        address: shippingAddress.address,
+        apartment: shippingAddress.apartment,
+        city: shippingAddress.city,
+        state: shippingAddress.state,
+        zipCode: shippingAddress.zipCode,
+        country: shippingAddress.country,
+      },
+      customerData: {
+        email: email,
+        phone: phone,
+        name: customerName || `${billingAddress.firstName} ${billingAddress.lastName}`,
+      },
+      status: 'Confirmed',
+      paymetmethod: paymentMethod,
+      createdBy: userId,
+      updatedBy: userId,
+      referenceId: require('uuid').v1(),
+    });
+
+    await order.save();
+
+    // Mark cart as checked out
+    cart.isCheckedOut = true;
+    cart.checkoutDate = new Date();
+    cart.orderId = order.orderId;
+    await cart.save();
+
+    // Send confirmation email (optional - implement if email service is configured)
+    // await sendOrderConfirmationEmail(email, order);
+
+    res.json({
+      success: true,
+      message: "Order placed successfully",
+      order: {
+        orderId: order.orderId,
+        total: total,
+        subtotal: subtotal,
+        discount: discountAmount,
+        paymentStatus: paymentStatus,
+        cardLast4: cardLast4,
+        cardBrand: cardBrand,
+      },
+    });
+
+  } catch (err) {
+    console.error("Checkout with payment error:", err);
+    res.status(500).json({ 
+      success: false,
+      error: "Checkout failed",
+      details: err.message 
+    });
+  }
+});
+
 /**
  * Helper function to build comprehensive product description for Stripe
  * @param {Object} product - Product object from database
@@ -2432,6 +2894,601 @@ router.post("/cancel-pending-checkout", async (req, res) => {
       success: false,
       message: "Failed to cancel pending checkout",
       error: err.message
+    });
+  }
+});
+
+// New Checkout Endpoint - Checkout with Card Payment
+router.post("/checkout-with-payment", async (req, res) => {
+  try {
+    const { 
+      sessionId, 
+      userId, 
+      shippingDetails,
+      billingAddress,
+      shippingAddress,
+      cardDetails,
+      paymentMethod = 'card' // 'card' or 'affirm'
+    } = req.body;
+
+    // === VALIDATION ===
+    
+    // 1. Basic validation
+    if (!sessionId || !userId) {
+      return res.status(400).json({ 
+        success: false,
+        error: "SessionId and userId are required" 
+      });
+    }
+
+    // 2. Payment method validation
+    if (!['card', 'affirm'].includes(paymentMethod)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid payment method. Must be 'card' or 'affirm'" 
+      });
+    }
+
+    // 3. Card details validation (only for card payment)
+    if (paymentMethod === 'card') {
+      if (!cardDetails) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card details are required for card payment" 
+        });
+      }
+
+      const { cardNumber, expiryMonth, expiryYear, cvv, cardholderName } = cardDetails;
+
+      // Card number validation
+      if (!cardNumber || !/^\d{13,19}$/.test(cardNumber.replace(/\s/g, ''))) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid card number. Must be 13-19 digits" 
+        });
+      }
+
+      // Expiry validation
+      if (!expiryMonth || !expiryYear) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card expiry month and year are required" 
+        });
+      }
+
+      const expMonth = parseInt(expiryMonth);
+      const expYear = parseInt(expiryYear);
+      const currentYear = new Date().getFullYear();
+      const currentMonth = new Date().getMonth() + 1;
+
+      if (expMonth < 1 || expMonth > 12) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid expiry month. Must be between 1 and 12" 
+        });
+      }
+
+      if (expYear < currentYear || (expYear === currentYear && expMonth < currentMonth)) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Card has expired" 
+        });
+      }
+
+      // CVV validation
+      if (!cvv || !/^\d{3,4}$/.test(cvv)) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid CVV. Must be 3 or 4 digits" 
+        });
+      }
+
+      // Cardholder name validation
+      if (!cardholderName || cardholderName.trim().length < 2) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Cardholder name is required" 
+        });
+      }
+    }
+
+    // 4. Billing address validation
+    if (!billingAddress) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Billing address is required" 
+      });
+    }
+
+    const requiredBillingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country'];
+    for (const field of requiredBillingFields) {
+      if (!billingAddress[field] || billingAddress[field].trim() === '') {
+        return res.status(400).json({ 
+          success: false,
+          error: `Billing address ${field} is required` 
+        });
+      }
+    }
+
+    // Email and phone validation
+    if (!billingAddress.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingAddress.email)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Valid billing email is required" 
+      });
+    }
+
+    if (!billingAddress.phone || !/^\+?[\d\s\-()]{10,}$/.test(billingAddress.phone)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Valid billing phone number is required" 
+      });
+    }
+
+    // Zip code validation for US
+    if (billingAddress.country.toUpperCase() === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid US zip code format" 
+      });
+    }
+
+    // 5. Shipping address validation
+    if (!shippingAddress) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Shipping address is required" 
+      });
+    }
+
+    const requiredShippingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country'];
+    for (const field of requiredShippingFields) {
+      if (!shippingAddress[field] || shippingAddress[field].trim() === '') {
+        return res.status(400).json({ 
+          success: false,
+          error: `Shipping address ${field} is required` 
+        });
+      }
+    }
+
+    // Shipping phone validation
+    if (!shippingAddress.phone || !/^\+?[\d\s\-()]{10,}$/.test(shippingAddress.phone)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Valid shipping phone number is required" 
+      });
+    }
+
+    // Zip code validation for US shipping
+    if (shippingAddress.country.toUpperCase() === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Invalid US shipping zip code format" 
+      });
+    }
+
+    // === CART PROCESSING ===
+
+    // Find cart and populate customer data
+    const cart = await Cart.findOne({ 
+      sessionId, 
+      userId, 
+      isCheckedOut: false 
+    });
+
+    if (!cart) {
+      return res.status(404).json({ 
+        success: false,
+        error: "Cart not found" 
+      });
+    }
+
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({ 
+        success: false,
+        error: "Cart is empty" 
+      });
+    }
+
+    // Get user data
+    const customer = await User.findById(userId);
+    
+    console.log(`\n=== CHECKOUT WITH PAYMENT ===`);
+    console.log(`User: ${customer?.name || customer?.email}`);
+    console.log(`Payment Method: ${paymentMethod}`);
+    console.log(`Cart Items: ${cart.items.length}`);
+
+    // Auto-apply category coupons if no coupon is applied
+    if (!cart.coupon || !cart.coupon.code) {
+      await autoApplyCategoryCoupons(cart, Product);
+      const updatedCart = await Cart.findById(cart._id);
+      if (updatedCart && updatedCart.coupon && updatedCart.coupon.code) {
+        cart.coupon = updatedCart.coupon;
+        console.log("Auto-applied coupon:", cart.coupon);
+      }
+    }
+
+    // Calculate cart totals with variant pricing
+    const updatedItems = [];
+    let subtotalAmount = 0;
+
+    for (let item of cart.items) {
+      const product = await Jewelry.findById(item.productId);
+      if (!product) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Product not found: ${item.productId}` 
+        });
+      }
+
+      let finalPrice = item.priceAtTime || product.price;
+      
+      // Calculate variant-specific pricing if metaldetail is selected
+      if (item.selectedVariant?.selectedOptions?.metaldetail && product.availableMetals) {
+        const selectedMetalId = item.selectedVariant.selectedOptions.metaldetail;
+        const selectedMetal = product.availableMetals.find(m => 
+          m.metal && m.metal.toString() === selectedMetalId.toString()
+        );
+        
+        if (selectedMetal && selectedMetal.price) {
+          finalPrice = selectedMetal.price;
+        }
+      }
+
+      if (!finalPrice || isNaN(finalPrice) || finalPrice <= 0) {
+        return res.status(400).json({ 
+          success: false,
+          error: `Invalid price for product: ${product.title || product._id}` 
+        });
+      }
+
+      item.priceAtTime = finalPrice;
+      const itemTotal = finalPrice * item.quantity;
+      subtotalAmount += itemTotal;
+
+      updatedItems.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        priceAtTime: finalPrice,
+        selectedVariant: item.selectedVariant,
+        engravingOptions: item.engravingOptions,
+        productDetails: {
+          title: product.title || product.name,
+          name: product.name || product.title,
+          description: product.description,
+          images: product.images || [],
+          category: product.category,
+          material: product.material,
+          price: finalPrice
+        },
+        imageUrl: (product.images && product.images.length > 0) ? product.images[0] : null
+      });
+    }
+
+    // Apply coupon discount
+    let totalAmount = subtotalAmount;
+    let discountAmount = 0;
+    let coupon = null;
+
+    if (cart.coupon && cart.coupon.code) {
+      coupon = await Coupon.findOne({ 
+        couponCode: cart.coupon.code, 
+        isActive: true 
+      });
+
+      if (coupon) {
+        const isValidCoupon = await validateCouponForCart(coupon, cart, Product);
+        
+        if (isValidCoupon.valid) {
+          if (coupon.discountType === 'Percentage') {
+            discountAmount = (subtotalAmount * coupon.discountValue) / 100;
+          } else if (coupon.discountType === 'Flat') {
+            discountAmount = Math.min(coupon.discountValue, subtotalAmount);
+          }
+          
+          totalAmount = subtotalAmount - discountAmount;
+          cart.coupon.discountAmount = discountAmount;
+        }
+      }
+    }
+
+    console.log(`Subtotal: $${subtotalAmount.toFixed(2)}`);
+    console.log(`Discount: $${discountAmount.toFixed(2)}`);
+    console.log(`Total: $${totalAmount.toFixed(2)}`);
+
+    // === STRIPE PAYMENT PROCESSING ===
+
+    let paymentIntentId = null;
+    let paymentMethodId = null;
+    let last4 = null;
+    let cardBrand = null;
+
+    if (paymentMethod === 'card') {
+      // Create Stripe payment method with card details
+      try {
+        const paymentMethodResponse = await stripe.paymentMethods.create({
+          type: 'card',
+          card: {
+            number: cardDetails.cardNumber.replace(/\s/g, ''),
+            exp_month: parseInt(cardDetails.expiryMonth),
+            exp_year: parseInt(cardDetails.expiryYear),
+            cvc: cardDetails.cvv
+          },
+          billing_details: {
+            name: cardDetails.cardholderName,
+            email: billingAddress.email,
+            phone: billingAddress.phone,
+            address: {
+              line1: billingAddress.address1,
+              line2: billingAddress.address2 || null,
+              city: billingAddress.city,
+              state: billingAddress.state,
+              postal_code: billingAddress.zipCode,
+              country: billingAddress.country
+            }
+          }
+        });
+
+        paymentMethodId = paymentMethodResponse.id;
+        last4 = paymentMethodResponse.card.last4;
+        cardBrand = paymentMethodResponse.card.brand;
+
+        console.log(`Payment Method Created: ${paymentMethodId} (${cardBrand} ending in ${last4})`);
+
+        // Create payment intent
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: Math.round(totalAmount * 100), // Convert to cents
+          currency: 'usd',
+          payment_method: paymentMethodId,
+          confirm: true,
+          automatic_payment_methods: {
+            enabled: true,
+            allow_redirects: 'never'
+          },
+          metadata: {
+            cartId: cart._id.toString(),
+            userId: userId.toString(),
+            sessionId: sessionId,
+            subtotal: subtotalAmount.toFixed(2),
+            discount: discountAmount.toFixed(2),
+            total: totalAmount.toFixed(2),
+            couponCode: cart.coupon?.code || 'none'
+          },
+          description: `Order for ${customer?.name || billingAddress.firstName + ' ' + billingAddress.lastName}`,
+          receipt_email: billingAddress.email,
+          shipping: {
+            name: `${shippingAddress.firstName} ${shippingAddress.lastName}`,
+            phone: shippingAddress.phone,
+            address: {
+              line1: shippingAddress.address1,
+              line2: shippingAddress.address2 || null,
+              city: shippingAddress.city,
+              state: shippingAddress.state,
+              postal_code: shippingAddress.zipCode,
+              country: shippingAddress.country
+            }
+          }
+        });
+
+        paymentIntentId = paymentIntent.id;
+
+        console.log(`Payment Intent Created: ${paymentIntentId} - Status: ${paymentIntent.status}`);
+
+        if (paymentIntent.status !== 'succeeded') {
+          return res.status(400).json({ 
+            success: false,
+            error: "Payment failed. Please check your card details and try again.",
+            paymentStatus: paymentIntent.status
+          });
+        }
+
+      } catch (stripeError) {
+        console.error("Stripe payment error:", stripeError);
+        return res.status(400).json({ 
+          success: false,
+          error: stripeError.message || "Payment processing failed",
+          type: stripeError.type
+        });
+      }
+    } else if (paymentMethod === 'affirm') {
+      // For Affirm, we'll create a checkout session similar to the original implementation
+      try {
+        const sessionConfig = {
+          payment_method_types: ["affirm"],
+          line_items: updatedItems.map(item => ({
+            price_data: {
+              currency: "usd",
+              product_data: {
+                name: item.productDetails.title,
+                description: item.productDetails.description,
+                images: Array.isArray(item.productDetails.images) ? item.productDetails.images.slice(0, 8) : []
+              },
+              unit_amount: Math.round(item.priceAtTime * 100)
+            },
+            quantity: item.quantity
+          })),
+          mode: "payment",
+          success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${process.env.CLIENT_URL}/payment/cancel?session_id={CHECKOUT_SESSION_ID}`,
+          customer_email: billingAddress.email,
+          metadata: {
+            cartId: cart._id.toString(),
+            userId: userId.toString(),
+            sessionId: sessionId,
+            paymentMethod: 'affirm'
+          }
+        };
+
+        const session = await stripe.checkout.sessions.create(sessionConfig);
+
+        // For Affirm, return the checkout URL
+        return res.json({ 
+          success: true,
+          paymentMethod: 'affirm',
+          checkoutUrl: session.url,
+          sessionId: session.id,
+          message: "Redirecting to Affirm checkout..."
+        });
+
+      } catch (stripeError) {
+        console.error("Affirm checkout error:", stripeError);
+        return res.status(400).json({ 
+          success: false,
+          error: stripeError.message || "Affirm checkout creation failed"
+        });
+      }
+    }
+
+    // === CREATE ORDER ===
+
+    const order = new Order({
+      orderId: require('uuid').v1(),
+      referenceId: require('uuid').v1(),
+      customer: userId,
+      products: updatedItems,
+      total: totalAmount,
+      subtotal: subtotalAmount,
+      discount: discountAmount,
+      coupon: cart.coupon || null,
+      shippingDetails: shippingDetails || {
+        estimatedDeliveryDays: 5,
+        shippingMethod: 'Standard',
+        shippingCost: 0
+      },
+      paymentMethod: paymentMethod,
+      status: 'Confirmed',
+      paymentStatus: 'paid',
+      paymentDetails: {
+        stripePaymentIntentId: paymentIntentId,
+        paymentMethod: paymentMethod,
+        amountPaid: totalAmount,
+        currency: 'usd',
+        paymentStatus: 'succeeded',
+        paymentConfirmedAt: new Date(),
+        
+        // Card details (only last 4 and brand, NEVER full number)
+        cardLast4: last4,
+        cardBrand: cardBrand,
+        
+        // Billing address
+        billingAddress: {
+          line1: billingAddress.address1,
+          line2: billingAddress.address2 || null,
+          city: billingAddress.city,
+          state: billingAddress.state,
+          postal_code: billingAddress.zipCode,
+          country: billingAddress.country
+        },
+        
+        // Shipping address
+        shippingAddress: {
+          line1: shippingAddress.address1,
+          line2: shippingAddress.address2 || null,
+          city: shippingAddress.city,
+          state: shippingAddress.state,
+          postal_code: shippingAddress.zipCode,
+          country: shippingAddress.country
+        },
+        
+        // Customer details
+        customerEmail: billingAddress.email,
+        customerName: `${billingAddress.firstName} ${billingAddress.lastName}`,
+        customerPhone: billingAddress.phone,
+        
+        paymentSource: 'direct_card_payment'
+      },
+      customerData: {
+        email: billingAddress.email,
+        name: `${billingAddress.firstName} ${billingAddress.lastName}`,
+        phone: billingAddress.phone
+      },
+      createdBy: userId,
+      updatedBy: userId,
+      createdOn: new Date(),
+      updatedOn: new Date()
+    });
+
+    await order.save();
+
+    console.log(`Order Created: ${order.orderId}`);
+
+    // Mark cart as checked out
+    cart.isCheckedOut = true;
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    // Send confirmation email
+    if (customer && customer.email) {
+      try {
+        await emailService.sendEmail(
+          customer.email,
+          `Order Confirmation #${order.orderId} - Celora Jewelry`,
+          'order-confirmed-new',
+          {
+            customerName: billingAddress.firstName || customer.name || 'Valued Customer',
+            orderId: order.orderId,
+            orderDate: new Date().toLocaleDateString(),
+            formattedTotal: '$' + totalAmount.toFixed(2),
+            subtotal: '$' + subtotalAmount.toFixed(2),
+            discount: discountAmount > 0 ? '$' + discountAmount.toFixed(2) : null,
+            couponCode: cart.coupon?.code || null,
+            status: 'Confirmed',
+            products: updatedItems.map(item => ({
+              productTitle: item.productDetails.title,
+              quantity: item.quantity,
+              formattedPrice: '$' + item.priceAtTime.toFixed(2),
+              formattedItemTotal: '$' + (item.priceAtTime * item.quantity).toFixed(2)
+            })),
+            shippingAddress: `${shippingAddress.address1}, ${shippingAddress.city}, ${shippingAddress.state} ${shippingAddress.zipCode}`,
+            trackOrderUrl: `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/track-order/${order.orderId}`
+          }
+        );
+        console.log("Confirmation email sent");
+      } catch (emailError) {
+        console.error("Email error:", emailError);
+      }
+    }
+
+    res.json({ 
+      success: true,
+      message: "Order placed successfully",
+      order: {
+        orderId: order.orderId,
+        total: totalAmount,
+        subtotal: subtotalAmount,
+        discount: discountAmount,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        paymentMethod: paymentMethod,
+        cardLast4: last4,
+        cardBrand: cardBrand
+      },
+      billingAddress: {
+        firstName: billingAddress.firstName,
+        lastName: billingAddress.lastName,
+        address1: billingAddress.address1,
+        city: billingAddress.city,
+        state: billingAddress.state,
+        zipCode: billingAddress.zipCode,
+        country: billingAddress.country
+      },
+      shippingAddress: {
+        firstName: shippingAddress.firstName,
+        lastName: shippingAddress.lastName,
+        address1: shippingAddress.address1,
+        city: shippingAddress.city,
+        state: shippingAddress.state,
+        zipCode: shippingAddress.zipCode,
+        country: shippingAddress.country
+      }
+    });
+
+  } catch (err) {
+    console.error("Checkout with payment error:", err);
+    res.status(500).json({ 
+      success: false,
+      error: "Checkout failed",
+      details: err.message 
     });
   }
 });

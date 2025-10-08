@@ -192,8 +192,12 @@ const schemas = {
       currency: { type: String, default: 'usd' },
 
       // Payment method information
-      paymentMethod: { type: String }, // 'card', 'bank_transfer', etc.
+      paymentMethod: { type: String }, // 'card', 'affirm', 'bank_transfer', etc.
       paymentMethodDetails: { type: mongoose.Schema.Types.Mixed }, // Detailed payment method info from Stripe
+      
+      // Card details (only last 4 and brand, NEVER store full card number)
+      cardLast4: { type: String },
+      cardBrand: { type: String }, // 'visa', 'mastercard', 'amex', etc.
 
       // Payment status and timing
       paymentStatus: { type: String },
