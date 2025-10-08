@@ -138,6 +138,66 @@ async function validateCouponForCart(coupon, cart, ProductModel) {
   }
 }
 
+// Helper function to calculate product price based on selected variations
+function calculateProductPrice(product, selectedOptions) {
+  let finalPrice = 0;
+  
+  // 1. Try to get price from selectedOptions if provided
+  if (selectedOptions?.metaldetail) {
+    const selectedMetalId = selectedOptions.metaldetail;
+    
+    // Check product.pricing.metalPricing structure (preferred)
+    if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
+      const pricingEntry = product.pricing.metalPricing.find(p => {
+        const metalId = p.metal?.id || p.metal;
+        return metalId && metalId.toString() === selectedMetalId.toString();
+      });
+      
+      if (pricingEntry && pricingEntry.finalPrice) {
+        // Prefer natural price, fallback to lab
+        finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab;
+        if (finalPrice && finalPrice > 0) {
+          console.log(`Price from metalPricing: $${finalPrice} for metal: ${selectedMetalId}`);
+          return finalPrice;
+        }
+      }
+    }
+    
+    // Check availableMetals array
+    if (product.availableMetals && product.availableMetals.length > 0) {
+      const selectedMetal = product.availableMetals.find(m => 
+        m.metal && m.metal.toString() === selectedMetalId.toString()
+      );
+      
+      if (selectedMetal && selectedMetal.price) {
+        finalPrice = selectedMetal.price;
+        console.log(`Price from availableMetals: $${finalPrice} for metal: ${selectedMetalId}`);
+        return finalPrice;
+      }
+    }
+  }
+  
+  // 2. Try first available pricing entry
+  if ((!finalPrice || finalPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
+    const first = product.pricing.metalPricing[0];
+    finalPrice = first.finalPrice?.natural || first.finalPrice?.lab;
+    if (finalPrice && finalPrice > 0) {
+      console.log(`Price from first metalPricing entry: $${finalPrice}`);
+      return finalPrice;
+    }
+  }
+  
+  // 3. Fallback to product.price
+  if ((!finalPrice || finalPrice <= 0) && product.price) {
+    finalPrice = product.price;
+    console.log(`Price from product.price: $${finalPrice}`);
+    return finalPrice;
+  }
+  
+  console.warn(`No valid price found for product ${product._id}`);
+  return 0;
+}
+
 // Helper function to build detailed product description
 function buildProductDescription(product, item) {
   let description = [];
@@ -164,11 +224,15 @@ function buildProductDescription(product, item) {
 // Add item to cart
 router.post("/add", async (req, res) => {
   try {
-    let { sessionId, userId, productId, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
+    let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
+    
+    // Accept both 'productId' and '_id' parameter names for flexibility
+    productId = productId || _id;
+    
     console.log("Received productId:", productId);
 
     if (!productId) {
-      return res.status(400).json({ error: "ProductId is required" });
+      return res.status(400).json({ error: "Product ID (_id or productId) is required" });
     }
 
     // Extract userId from req.user if available, otherwise fallback to token
@@ -203,13 +267,28 @@ router.post("/add", async (req, res) => {
   // Determine the model to use based on productType
   const ProductModel = Jewelry;
   console.log("Finding product by id:", productId);
-  // Find product using the appropriate model (use findById to get a single document)
+  
+  // Find product using the Jewelry model (only jewelry products can be added to cart)
   const product = await ProductModel.findById(productId);
   console.log("Product result:", product ? product._id : null);
 
     if (!product) {
-      return res.status(404).json({ error: "Product not found" });
+      return res.status(404).json({ 
+        error: "Product not found in Jewelry collection",
+        message: "The specified product ID does not exist in the Jewelry collection. Please provide a valid jewelry product _id."
+      });
     }
+
+    // Calculate the correct price based on selected variations
+    const calculatedPrice = price || calculateProductPrice(product, selectedOptions);
+    
+    console.log("Product pricing info:", {
+      productId: product._id,
+      providedPrice: price,
+      basePrice: product.price,
+      selectedOptions,
+      calculatedPrice
+    });
 
     // Find an existing active cart. Prefer matching by sessionId when provided by client,
     // but fall back to matching by userId so repeated adds by the same user merge into the
@@ -265,19 +344,21 @@ router.post("/add", async (req, res) => {
       if (engravingOptions) {
         existingItem.engravingOptions = engravingOptions; // Update engraving options if provided
       }
-      // Update price if provided
-      if (price) {
-        existingItem.priceAtTime = price;
-      }
+      // Update price with calculated price
+      existingItem.priceAtTime = calculatedPrice;
+      
+      console.log(`Updated existing cart item: quantity=${existingItem.quantity}, price=${calculatedPrice}`);
     } else {
-      // Add new item to cart
+      // Add new item to cart with calculated price
       cart.items.push({
         productId,
         quantity,
         selectedVariant: { selectedOptions, customizations },
         engravingOptions, // Add engraving options to the new item
-        priceAtTime: price || product.price || 0
+        priceAtTime: calculatedPrice
       });
+      
+      console.log(`Added new cart item: quantity=${quantity}, price=${calculatedPrice}`);
     }
 
     cart.updatedOn = new Date();
@@ -432,34 +513,113 @@ router.delete("/remove/:productId", async (req, res) => {
   }
 });
 
-// Clear entire cart
+// Clear entire cart - DELETE /api/cart/clear
 router.delete("/clear", async (req, res) => {
   try {
     const { sessionId, userId } = req.body;
 
-    if (!sessionId || !userId) {
-      return res.status(400).json({ error: "SessionId and userId are required" });
+    // At least one identifier is required
+    if (!sessionId && !userId) {
+      return res.status(400).json({ 
+        error: "At least one of sessionId or userId is required" 
+      });
     }
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    // Build query based on provided parameters
+    const query = { isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
+    if (userId) query.userId = userId;
+
+    const cart = await Cart.findOne(query);
+    
     if (!cart) {
-      return res.status(404).json({ error: "Cart not found" });
+      return res.status(404).json({ 
+        error: "Cart not found",
+        message: "No active cart found for the provided identifiers"
+      });
     }
 
-    // Clear all items but keep the cart structure
+    // Store cart info for response
+    const cartInfo = {
+      cartId: cart.cartId,
+      sessionId: cart.sessionId,
+      userId: cart.userId,
+      itemsCleared: cart.items.length,
+      couponRemoved: !!cart.coupon
+    };
+
+    // Clear all items and remove coupon
     cart.items = [];
-    cart.coupon = undefined; // Also remove any applied coupons
+    cart.coupon = undefined;
+    cart.pendingCheckoutSessionId = undefined; // Also clear any pending checkout
     cart.updatedOn = new Date();
     await cart.save();
 
     res.json({ 
       success: true,
       message: "Cart cleared successfully", 
-      cart 
+      ...cartInfo,
+      cart: {
+        _id: cart._id,
+        sessionId: cart.sessionId,
+        userId: cart.userId,
+        items: [],
+        summary: {
+          subtotal: 0,
+          total: 0,
+          itemCount: 0,
+          totalItems: 0,
+          hasItems: false
+        }
+      }
     });
   } catch (err) {
     console.error("Clear cart error:", err);
-    res.status(500).json({ error: "Internal server error" });
+    res.status(500).json({ 
+      error: "Internal server error",
+      message: err.message 
+    });
+  }
+});
+
+// Alternative: Clear cart by userId (GET with query params or dedicated endpoint)
+router.post("/clear-by-user", async (req, res) => {
+  try {
+    const { userId } = req.body;
+
+    if (!userId) {
+      return res.status(400).json({ error: "userId is required" });
+    }
+
+    const cart = await Cart.findOne({ userId, isCheckedOut: false });
+    
+    if (!cart) {
+      return res.status(404).json({ 
+        error: "Cart not found",
+        message: "No active cart found for this user"
+      });
+    }
+
+    const itemsCleared = cart.items.length;
+    
+    cart.items = [];
+    cart.coupon = undefined;
+    cart.pendingCheckoutSessionId = undefined;
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    res.json({ 
+      success: true,
+      message: "Cart cleared successfully", 
+      itemsCleared,
+      userId: cart.userId
+    });
+  } catch (err) {
+    console.error("Clear cart by user error:", err);
+    res.status(500).json({ 
+      error: "Internal server error",
+      message: err.message 
+    });
   }
 });
 
@@ -1721,7 +1881,7 @@ router.post("/checkout-with-payment", async (req, res) => {
     }
 
     // Card validation (for card payments)
-  if (effectivePaymentMethod === 'card') {
+    if (effectivePaymentMethod === 'card') {
       if (!cardDetails) {
         return res.status(400).json({ success: false, error: 'Card details are required for card payment' });
       }
@@ -1731,64 +1891,64 @@ router.post("/checkout-with-payment", async (req, res) => {
       // Card number validation (13-19 digits OR Stripe test token OR payment method ID)
       const tokenFromDetails = cardDetails && cardDetails.token;
       const pmFromDetails = cardDetails && cardDetails.paymentMethodId;
-      const isTestToken = (cardNumber && cardNumber.startsWith('tok_')) || (tokenFromDetails && tokenFromDetails.startsWith && tokenFromDetails.startsWith('tok_')) || (token && token.startsWith && token.startsWith('tok_'));
-      const isPaymentMethodId = (cardNumber && cardNumber.startsWith && cardNumber.startsWith('pm_')) || (pmFromDetails && pmFromDetails.startsWith && pmFromDetails.startsWith('pm_'));
+      const topToken = token;
+      const isTestToken = (cardNumber && String(cardNumber).startsWith('tok_')) || 
+                         (tokenFromDetails && String(tokenFromDetails).startsWith('tok_')) || 
+                         (topToken && String(topToken).startsWith('tok_'));
+      const isPaymentMethodId = (cardNumber && String(cardNumber).startsWith('pm_')) || 
+                                (pmFromDetails && String(pmFromDetails).startsWith('pm_'));
 
-      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails && !pmFromDetails && !/./.test('1')) {
-        // noop placeholder to keep structure
-      }
-
-      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails && !/\d/.test('1')) {
-        // noop
-      }
-
-      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails && !/^\d{13,19}$/.test('placeholder')) {
-        // This branch intentionally left blank; validation continues below
-      }
-
-      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails) {
+      // Check if we have any valid card source
+      const hasValidSource = cardNumber || tokenFromDetails || topToken || pmFromDetails;
+      
+      if (!hasValidSource) {
         return res.status(400).json({ 
           success: false,
-          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token" 
+          error: "Card details required: provide cardNumber, token, or paymentMethodId" 
         });
       }
+
+      // If raw card number provided (not token/pm_id), validate it
+      if (cardNumber && !isTestToken && !isPaymentMethodId && !/^\d{13,19}$/.test(String(cardNumber).replace(/\s/g, ''))) {
         return res.status(400).json({ 
           success: false,
-          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token" 
+          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token/payment method ID" 
         });
       }
 
       // Skip detailed validation for test tokens and payment method IDs
       if (!isTestToken && !isPaymentMethodId) {
-        // Expiry validation
-        const currentYear = new Date().getFullYear();
-        const currentMonth = new Date().getMonth() + 1;
-        
-        if (!expiryMonth || !expiryYear || expiryMonth < 1 || expiryMonth > 12) {
-          return res.status(400).json({ 
-            success: false,
-            error: "Invalid expiry month" 
-          });
-        }
+        // Expiry validation (only for raw card numbers)
+        if (cardNumber && /^\d{13,19}$/.test(String(cardNumber).replace(/\s/g, ''))) {
+          const currentYear = new Date().getFullYear();
+          const currentMonth = new Date().getMonth() + 1;
+          
+          if (!expiryMonth || !expiryYear || expiryMonth < 1 || expiryMonth > 12) {
+            return res.status(400).json({ 
+              success: false,
+              error: "Invalid expiry month" 
+            });
+          }
 
-        if (expiryYear < currentYear || (expiryYear === currentYear && expiryMonth < currentMonth)) {
-          return res.status(400).json({ 
-            success: false,
-            error: "Card has expired" 
-          });
-        }
+          if (expiryYear < currentYear || (expiryYear === currentYear && expiryMonth < currentMonth)) {
+            return res.status(400).json({ 
+              success: false,
+              error: "Card has expired" 
+            });
+          }
 
-        // CVV validation (3-4 digits)
-        if (!cvv || !/^\d{3,4}$/.test(cvv)) {
-          return res.status(400).json({ 
-            success: false,
-            error: "Invalid CVV. Must be 3 or 4 digits" 
-          });
+          // CVV validation (3-4 digits)
+          if (!cvv || !/^\d{3,4}$/.test(cvv)) {
+            return res.status(400).json({ 
+              success: false,
+              error: "Invalid CVV. Must be 3 or 4 digits" 
+            });
+          }
         }
       }
 
-      // Cardholder name validation
-      if (!cardholderName || cardholderName.trim().length < 2) {
+      // Cardholder name validation (optional for tokens/pm_ids)
+      if (!isTestToken && !isPaymentMethodId && (!cardholderName || cardholderName.trim().length < 2)) {
         return res.status(400).json({ 
           success: false,
           error: "Cardholder name is required" 

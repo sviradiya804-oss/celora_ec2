@@ -181,6 +181,42 @@ const schemas = {
       enum: ['pending', 'paid', 'failed', 'refunded'],
       default: 'pending'
     },
+    // Customer addresses
+    billingAddress: {
+      firstName: { type: String },
+      lastName: { type: String },
+      address: { type: String },
+      apartment: { type: String },
+      city: { type: String },
+      state: { type: String },
+      zipCode: { type: String },
+      country: { type: String }
+    },
+    shippingAddress: {
+      firstName: { type: String },
+      lastName: { type: String },
+      address: { type: String },
+      apartment: { type: String },
+      city: { type: String },
+      state: { type: String },
+      zipCode: { type: String },
+      country: { type: String }
+    },
+    // Customer contact data
+    customerData: {
+      email: { type: String },
+      phone: { type: String },
+      name: { type: String }
+    },
+    // Discount information
+    discount: { type: Number },
+    subtotal: { type: Number },
+    coupon: {
+      code: { type: String },
+      discountType: { type: String },
+      discountValue: { type: Number },
+      discount: { type: Number }
+    },
     paymentDetails: {
       // Stripe identifiers
       stripeSessionId: { type: String },
@@ -2354,16 +2390,19 @@ const schemas = {
               position: { type: String }
             }
           },
-          customizations: {
-            metalType: { type: String },
-            gemstoneUpgrade: { type: Boolean }
-          }
-        },
-        priceAtTime: { type: Number } // Lock-in price (historical)
-      }
-    ],
-
-    coupon: {
+        customizations: {
+          metalType: { type: String },
+          gemstoneUpgrade: { type: Boolean }
+        }
+      },
+      // Engraving options (only 2 fields as per requirements)
+      engravingOptions: {
+        engravingText: { type: String },
+        font: { type: String }
+      },
+      priceAtTime: { type: Number } // Lock-in price (historical)
+    }
+  ],    coupon: {
       code: { type: String },
       discount: { type: Number, default: 0 }
     },
