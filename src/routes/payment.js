@@ -979,6 +979,18 @@ router.get("/cancel/:sessionId?", async (req, res) => {
       };
       order.updatedOn = new Date();
       await order.save();
+      
+      // Clear pending checkout session from the cart so the user can retry or modify their cart
+      try {
+        const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
+        await Cart.updateOne(
+          { pendingCheckoutSessionId: sessionId },
+          { $unset: { pendingCheckoutSessionId: 1 }, updatedOn: new Date() }
+        );
+        console.log(`Cleared pending checkout session from cart for cancelled session: ${sessionId}`);
+      } catch (cartClearErr) {
+        console.error('Failed to clear pending checkout session from cart on cancel:', cartClearErr);
+      }
     }
 
     res.json({

@@ -8,6 +8,11 @@ const path = require('path');
 
 // Create models
 const Order = mongoose.models.orderModel || mongoose.model('orderModel', Schema.order, 'orders');
+// Fallback product models used by cart and other routes
+const productSchema = new mongoose.Schema(Schema.product);
+const jewelrySchema = new mongoose.Schema(Schema.jewelry);
+const Product = mongoose.models.productModel || mongoose.model('productModel', productSchema, 'products');
+const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', jewelrySchema, 'jewelrys');
 
 // Get user orders
 router.get('/user/:userId', async (req, res) => {
@@ -27,21 +32,127 @@ router.get('/user/:userId', async (req, res) => {
   }
 });
 
-// Get single order
+// Get single order (returns normalized/expanded view)
 router.get('/:orderId', async (req, res) => {
   try {
     const { orderId } = req.params;
+    // Populate product refs and customer for richer output
     const order = await Order.findOne({ orderId })
       .populate('products.productId')
       .populate('customer');
-    
+
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
-    
+
+    // Convert to plain object so we can safely modify/augment before returning
+    const fullOrder = order.toObject({ getters: true, virtuals: false });
+
+    // Ensure products array contains comprehensive productDetails.
+    // If products.productId was populated, merge selective fields into productDetails
+    function normalizeImagesField(imgs) {
+      if (!imgs) return [];
+      if (Array.isArray(imgs)) {
+        return imgs.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+      }
+      if (typeof imgs === 'object') {
+        // imgs may be an object keyed by shape with arrays of urls
+        const out = [];
+        Object.values(imgs).forEach(v => {
+          if (Array.isArray(v)) v.forEach(u => { if (typeof u === 'string') out.push(u); });
+          else if (typeof v === 'string') out.push(v);
+        });
+        return out.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+      }
+      if (typeof imgs === 'string') return [imgs];
+      return [];
+    }
+
+    if (Array.isArray(fullOrder.products)) {
+      // Map products asynchronously because we may need to fetch fallback docs
+      fullOrder.products = await Promise.all(fullOrder.products.map(async (p) => {
+        const existingDetails = p.productDetails || {};
+
+        // If already populated (productId contains an object), use it
+        if (p.productId && typeof p.productId === 'object') {
+          const populated = p.productId;
+          const rawImages = populated.images || existingDetails.images || populated.imageUrl || existingDetails.imageUrl;
+          const imagesArr = normalizeImagesField(rawImages);
+          const firstImage = imagesArr.length > 0 ? imagesArr[0] : (populated.imageUrl || existingDetails.imageUrl || null);
+
+          const merged = Object.assign({}, existingDetails, {
+            _id: populated._id,
+            title: populated.title || populated.name,
+            name: populated.name || populated.title,
+            description: populated.description || existingDetails.description,
+            images: imagesArr,
+            imageUrl: firstImage,
+            price: existingDetails.price || populated.price || 0,
+            category: populated.category || existingDetails.category,
+            material: populated.material || existingDetails.material,
+            availableMetals: populated.availableMetals || existingDetails.availableMetals,
+            pricing: populated.pricing || existingDetails.pricing
+          });
+
+          return Object.assign({}, p, { productDetails: merged, productId: populated, imageUrl: firstImage });
+        }
+
+        // Not populated: attempt to fetch from known product collections
+        try {
+          let doc = null;
+          if (p.productId) {
+            doc = await Jewelry.findById(p.productId).lean();
+            if (!doc) doc = await Product.findById(p.productId).lean();
+          }
+
+          if (doc) {
+            const rawImages = doc.images || doc.imageUrl || existingDetails.images || existingDetails.imageUrl;
+            const imagesArr = normalizeImagesField(rawImages);
+            const firstImage = imagesArr.length > 0 ? imagesArr[0] : (doc.imageUrl || existingDetails.imageUrl || null);
+            const merged = Object.assign({}, existingDetails, {
+              _id: doc._id,
+              title: doc.title || doc.name,
+              name: doc.name || doc.title,
+              description: doc.description || existingDetails.description,
+              images: imagesArr,
+              imageUrl: firstImage,
+              price: existingDetails.price || doc.price || 0,
+              category: doc.category || existingDetails.category,
+              material: doc.material || existingDetails.material,
+              availableMetals: doc.availableMetals || existingDetails.availableMetals,
+              pricing: doc.pricing || existingDetails.pricing
+            });
+
+            return Object.assign({}, p, { productDetails: merged, productId: doc, imageUrl: firstImage });
+          }
+        } catch (e) {
+          console.warn('Failed to fetch product doc for order merge', e.message);
+        }
+
+        // Fallback: normalize whatever exists in productDetails
+        const rawImages = existingDetails.images || existingDetails.imageUrl;
+        const imagesArr = normalizeImagesField(rawImages);
+        const firstImage = imagesArr.length > 0 ? imagesArr[0] : (existingDetails.imageUrl || null);
+        return Object.assign({}, p, { productDetails: Object.assign({}, existingDetails, { images: imagesArr, imageUrl: firstImage }), imageUrl: firstImage });
+      }));
+    }
+
+    // Surface payment details at top level for convenience
+    fullOrder.payment = fullOrder.paymentDetails || {};
+
+    // Normalize commonly expected fields
+    if (!fullOrder.paymentStatus) {
+      fullOrder.paymentStatus = fullOrder.payment?.paymentStatus || fullOrder.paymentDetails?.paymentStatus || fullOrder.paymentStatus;
+    }
+
+    // Some older code uses 'paymetmethod' (typo) — provide corrected alias
+    if (!fullOrder.paymentMethod && fullOrder.paymetmethod) {
+      fullOrder.paymentMethod = fullOrder.paymetmethod;
+    }
+
     res.json({
       success: true,
-      order
+      order: fullOrder
     });
   } catch (error) {
     console.error('Error fetching order:', error);

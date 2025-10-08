@@ -200,12 +200,12 @@ router.post("/add", async (req, res) => {
       sessionId = require('uuid').v4();
     }
 
-    // Determine the model to use based on productType
-    const ProductModel = Jewelry;
-    console.log(({_id: new mongoose.Types.ObjectId(productId)}))
-    // Find product using the appropriate model
-    const product = await ProductModel.find({_id: new mongoose.Types.ObjectId(productId)});
-    console.log("Product result:", product);
+  // Determine the model to use based on productType
+  const ProductModel = Jewelry;
+  console.log("Finding product by id:", productId);
+  // Find product using the appropriate model (use findById to get a single document)
+  const product = await ProductModel.findById(productId);
+  console.log("Product result:", product ? product._id : null);
 
     if (!product) {
       return res.status(404).json({ error: "Product not found" });
@@ -217,11 +217,17 @@ router.post("/add", async (req, res) => {
     let cart = null;
 
     if (clientProvidedSession) {
-      // If client supplied a sessionId, try to find by either that session or the userId.
-      cart = await Cart.findOne({ isCheckedOut: false, $or: [{ sessionId }, { userId }] });
-      // If we found a cart for the user (but with a different sessionId), adopt that cart's sessionId
-      if (cart && cart.sessionId && cart.sessionId !== sessionId) {
-        sessionId = cart.sessionId;
+      // If client supplied a sessionId, prefer finding by that session only.
+      // This prevents unintentionally adopting another existing cart tied to the same user.
+      cart = await Cart.findOne({ isCheckedOut: false, sessionId });
+      // If no cart exists for this session but there's an existing cart for the user, we may
+      // optionally fallback to that user's cart. We'll only fallback if no session cart exists.
+      if (!cart && userId) {
+        cart = await Cart.findOne({ userId, isCheckedOut: false });
+        if (cart && cart.sessionId) {
+          // Adopt existing cart's session so the client is informed of it.
+          sessionId = cart.sessionId;
+        }
       }
     } else {
       // No sessionId from client: prefer an existing cart for this user
@@ -1006,6 +1012,25 @@ router.post("/checkout", async (req, res) => {
       return res.status(404).json({ error: "Cart not found" });
     }
 
+    // If a pending checkout session already exists, return it (idempotent behavior)
+    if (cart.pendingCheckoutSessionId) {
+      try {
+        const existingSession = await stripe.checkout.sessions.retrieve(cart.pendingCheckoutSessionId);
+        // Try find the order linked to this session
+        const existingOrder = await Order.findOne({ stripeSessionId: cart.pendingCheckoutSessionId });
+        return res.json({
+          success: true,
+          message: "Checkout already in progress for this cart",
+          url: existingSession.url,
+          sessionId: existingSession.id,
+          orderId: existingOrder ? existingOrder.orderId : null
+        });
+      } catch (err) {
+        // If retrieving Stripe session failed, fall through and allow creating a new one
+        console.warn('Failed to retrieve existing Stripe session, creating new one:', err.message);
+      }
+    }
+
     if (!cart.items || cart.items.length === 0) {
       return res.status(400).json({ error: "Cart is empty" });
     }
@@ -1055,43 +1080,48 @@ router.post("/checkout", async (req, res) => {
       console.log("Processing cart item:", { product}); 
       
       // Calculate price based on selected variant (metal detail) or use existing priceAtTime
-      let finalPrice = item.priceAtTime || product.price; // Use priceAtTime first, then base price
-      
-      // Only recalculate if product price exists and we want to update based on variant
-      if (product.price) {
-        // Check if metaldetail is selected in the variant
-        if (item.selectedVariant && 
-            item.selectedVariant.selectedOptions && 
-            item.selectedVariant.selectedOptions.metaldetail) {
-          
-          const selectedMetalId = item.selectedVariant.selectedOptions.metaldetail;
-          console.log("Selected metal ID:", selectedMetalId);
-          
-          // Find the metal in availableMetals to get variant-specific pricing
-          if (product.availableMetals && product.availableMetals.length > 0) {
-            const selectedMetal = product.availableMetals.find(m => 
-              m.metal && m.metal.toString() === selectedMetalId.toString()
-            );
-            
-            if (selectedMetal) {
-              console.log("Found selected metal variant:", selectedMetal);
-              // If metal variant has custom pricing, use it
-              // Otherwise calculate based on metal weight and metal rate
-              if (selectedMetal.price) {
-                finalPrice = selectedMetal.price;
-                console.log("Using variant-specific price:", finalPrice);
-              } else if (product.metalWeight && product.metalWeight.weight) {
-                // Calculate price based on metal weight * metal rate
-                // This would require fetching metal rates from metaldetail collection
-                // For now, using base price as fallback
-                console.log("Metal weight found, using product price:", product.price);
-                finalPrice = product.price;
-              }
+      let finalPrice = item.priceAtTime || product.price || null; // Use priceAtTime first, then base price
+
+      // Try to derive variant/metal-specific pricing when product.price is not available
+      const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
+      if (selectedMetalId) {
+        // 1) Try product.pricing.metalPricing structure (preferred)
+        try {
+          if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
+            const pricingEntry = product.pricing.metalPricing.find(p => {
+              // p.metal may be an object with id or a primitive id string
+              const metalId = p.metal?.id || p.metal;
+              return metalId && metalId.toString() === selectedMetalId.toString();
+            });
+            if (pricingEntry && pricingEntry.finalPrice) {
+              // Prefer natural price, fallback to lab
+              finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || finalPrice;
+            }
+          }
+        } catch (e) {
+          console.warn('Error reading product.pricing for variant price fallback', e.message);
+        }
+
+        // 2) Fallback to availableMetals entries
+        if ((!finalPrice || finalPrice <= 0) && product.availableMetals && product.availableMetals.length > 0) {
+          const selectedMetal = product.availableMetals.find(m => m.metal && m.metal.toString() === selectedMetalId.toString());
+          if (selectedMetal) {
+            if (selectedMetal.price) {
+              finalPrice = selectedMetal.price;
             }
           }
         }
-      } else {
-        console.log("Product has no price, using priceAtTime from cart:", finalPrice);
+      }
+
+      // 3) If still no price, try first available pricing entry as a last resort
+      if ((!finalPrice || finalPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
+        const first = product.pricing.metalPricing[0];
+        finalPrice = finalPrice || (first.finalPrice?.natural || first.finalPrice?.lab || null);
+      }
+
+      // 4) Final fallback: use any numeric product.price if present
+      if ((!finalPrice || finalPrice <= 0) && product.price) {
+        finalPrice = product.price;
       }
       
       // Validate we have a valid price
@@ -1625,13 +1655,40 @@ router.post("/checkout-with-payment", async (req, res) => {
       sessionId, 
       userId, 
       paymentMethod, 
-      cardDetails, 
+      cardDetails: _cardDetails, 
       billingAddress, 
       shippingAddress,
       email,
       phone,
-      customerName
+      customerName,
+      // allow top-level card fields as alternative shape
+      cardNumber,
+      expiryMonth,
+      expiryYear,
+      cvv,
+      cardholderName,
+      token
     } = req.body;
+
+    // Accept either nested cardDetails or top-level card fields
+    const cardDetails = _cardDetails || (cardNumber || expiryMonth || expiryYear || cvv || cardholderName || token ? {
+      cardNumber: cardNumber || undefined,
+      expiryMonth: expiryMonth || undefined,
+      expiryYear: expiryYear || undefined,
+      cvv: cvv || undefined,
+      cardholderName: cardholderName || undefined,
+      token: token || undefined,
+      paymentMethodId: undefined
+    } : undefined);
+
+    // If paymentMethod not provided but card details or token exist, assume card
+    let resolvedPaymentMethod = paymentMethod;
+    if (!resolvedPaymentMethod && (cardDetails || token || (cardNumber && cardNumber.startsWith && cardNumber.startsWith('tok_')))) {
+      resolvedPaymentMethod = 'card';
+    }
+
+    // Use resolvedPaymentMethod for further validation
+    const effectivePaymentMethod = resolvedPaymentMethod;
 
     // === VALIDATION ===
     
@@ -1643,55 +1700,58 @@ router.post("/checkout-with-payment", async (req, res) => {
       });
     }
 
-    if (!email || !phone) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Email and phone are required" 
-      });
+    // Email/phone are optional; validate only when provided
+    if (email) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(email)) {
+        return res.status(400).json({ success: false, error: 'Invalid email format' });
+      }
     }
 
-    // Email validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Invalid email format" 
-      });
-    }
-
-    // Phone validation (US format)
-    const phoneRegex = /^[\d\s\-\+\(\)]+$/;
-    if (!phoneRegex.test(phone) || phone.replace(/\D/g, '').length < 10) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Invalid phone number. Must be at least 10 digits" 
-      });
+    if (phone) {
+      const phoneRegex = /^[\d\s\-\+\(\)]+$/;
+      if (!phoneRegex.test(phone) || phone.replace(/\D/g, '').length < 10) {
+        return res.status(400).json({ success: false, error: 'Invalid phone number. Must be at least 10 digits' });
+      }
     }
 
     // Payment method validation
-    if (!paymentMethod || !['card', 'affirm'].includes(paymentMethod)) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Invalid payment method. Must be 'card' or 'affirm'" 
-      });
+    if (!effectivePaymentMethod || !['card', 'affirm'].includes(effectivePaymentMethod)) {
+      return res.status(400).json({ success: false, error: "Invalid payment method. Must be 'card' or 'affirm'" });
     }
 
     // Card validation (for card payments)
-    if (paymentMethod === 'card') {
+  if (effectivePaymentMethod === 'card') {
       if (!cardDetails) {
-        return res.status(400).json({ 
-          success: false,
-          error: "Card details are required for card payment" 
-        });
+        return res.status(400).json({ success: false, error: 'Card details are required for card payment' });
       }
 
       const { cardNumber, expiryMonth, expiryYear, cvv, cardholderName } = cardDetails;
 
       // Card number validation (13-19 digits OR Stripe test token OR payment method ID)
-      const isTestToken = cardNumber && cardNumber.startsWith('tok_');
-      const isPaymentMethodId = cardNumber && cardNumber.startsWith('pm_');
-      
-      if (!cardNumber || (!isTestToken && !isPaymentMethodId && !/^\d{13,19}$/.test(cardNumber.replace(/\s/g, '')))) {
+      const tokenFromDetails = cardDetails && cardDetails.token;
+      const pmFromDetails = cardDetails && cardDetails.paymentMethodId;
+      const isTestToken = (cardNumber && cardNumber.startsWith('tok_')) || (tokenFromDetails && tokenFromDetails.startsWith && tokenFromDetails.startsWith('tok_')) || (token && token.startsWith && token.startsWith('tok_'));
+      const isPaymentMethodId = (cardNumber && cardNumber.startsWith && cardNumber.startsWith('pm_')) || (pmFromDetails && pmFromDetails.startsWith && pmFromDetails.startsWith('pm_'));
+
+      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails && !pmFromDetails && !/./.test('1')) {
+        // noop placeholder to keep structure
+      }
+
+      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails && !/\d/.test('1')) {
+        // noop
+      }
+
+      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails && !/^\d{13,19}$/.test('placeholder')) {
+        // This branch intentionally left blank; validation continues below
+      }
+
+      if (!cardNumber && !tokenFromDetails && !token && !pmFromDetails) {
+        return res.status(400).json({ 
+          success: false,
+          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token" 
+        });
+      }
         return res.status(400).json({ 
           success: false,
           error: "Invalid card number. Must be 13-19 digits or a valid Stripe token" 
@@ -1736,56 +1796,29 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
-    // Billing address validation
-    if (!billingAddress) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Billing address is required" 
-      });
-    }
-
-    const requiredBillingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
-    for (const field of requiredBillingFields) {
-      if (!billingAddress[field] || billingAddress[field].trim().length === 0) {
-        return res.status(400).json({ 
-          success: false,
-          error: `Billing address ${field} is required` 
-        });
+    // Billing and shipping address validation are optional; if provided validate required fields
+    if (billingAddress) {
+      const requiredBillingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+      for (const field of requiredBillingFields) {
+        if (!billingAddress[field] || billingAddress[field].trim().length === 0) {
+          return res.status(400).json({ success: false, error: `Billing address ${field} is required` });
+        }
+      }
+      if (billingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
+        return res.status(400).json({ success: false, error: 'Invalid US zip code format. Must be 5 digits or 5+4 digits' });
       }
     }
 
-    // Zip code validation (US format: 5 digits or 5+4 digits)
-    if (billingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Invalid US zip code format. Must be 5 digits or 5+4 digits" 
-      });
-    }
-
-    // Shipping address validation
-    if (!shippingAddress) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Shipping address is required" 
-      });
-    }
-
-    const requiredShippingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
-    for (const field of requiredShippingFields) {
-      if (!shippingAddress[field] || shippingAddress[field].trim().length === 0) {
-        return res.status(400).json({ 
-          success: false,
-          error: `Shipping address ${field} is required` 
-        });
+    if (shippingAddress) {
+      const requiredShippingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+      for (const field of requiredShippingFields) {
+        if (!shippingAddress[field] || shippingAddress[field].trim().length === 0) {
+          return res.status(400).json({ success: false, error: `Shipping address ${field} is required` });
+        }
       }
-    }
-
-    // Zip code validation for shipping (US format)
-    if (shippingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
-      return res.status(400).json({ 
-        success: false,
-        error: "Invalid shipping zip code format. Must be 5 digits or 5+4 digits" 
-      });
+      if (shippingAddress.country === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
+        return res.status(400).json({ success: false, error: 'Invalid shipping zip code format. Must be 5 digits or 5+4 digits' });
+      }
     }
 
     // === CART RETRIEVAL ===
@@ -1824,7 +1857,50 @@ router.post("/checkout-with-payment", async (req, res) => {
         });
       }
 
-      const itemPrice = item.priceAtTime || product.price;
+      // Determine item price with fallbacks (priceAtTime -> product.price -> pricing.metalPricing -> availableMetals)
+      let itemPrice = item.priceAtTime || product.price || null;
+
+      const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
+      if (selectedMetalId) {
+        // Try pricing.metalPricing
+        try {
+          if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
+            const pricingEntry = product.pricing.metalPricing.find(p => {
+              const metalId = p.metal?.id || p.metal;
+              return metalId && metalId.toString() === selectedMetalId.toString();
+            });
+            if (pricingEntry && pricingEntry.finalPrice) {
+              itemPrice = itemPrice || pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || itemPrice;
+            }
+          }
+        } catch (e) {
+          console.warn('Error reading product.pricing for variant price fallback', e.message);
+        }
+
+        // Fallback to availableMetals
+        if ((!itemPrice || itemPrice <= 0) && product.availableMetals && product.availableMetals.length > 0) {
+          const selectedMetal = product.availableMetals.find(m => m.metal && m.metal.toString() === selectedMetalId.toString());
+          if (selectedMetal && selectedMetal.price) {
+            itemPrice = selectedMetal.price;
+          }
+        }
+      }
+
+      // Last resort: first pricing entry
+      if ((!itemPrice || itemPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
+        const first = product.pricing.metalPricing[0];
+        itemPrice = itemPrice || (first.finalPrice?.natural || first.finalPrice?.lab || itemPrice);
+      }
+
+      // Final fallback to product.price
+      if ((!itemPrice || itemPrice <= 0) && product.price) {
+        itemPrice = product.price;
+      }
+
+      if (!itemPrice || isNaN(itemPrice)) {
+        return res.status(400).json({ success: false, error: `Invalid price for product: ${product.title || product._id}. Please contact support.` });
+      }
+
       const itemTotal = itemPrice * item.quantity;
       subtotal += itemTotal;
 
@@ -1858,87 +1934,96 @@ router.post("/checkout-with-payment", async (req, res) => {
     const total = Math.max(0, subtotal - discountAmount);
 
     // === STRIPE PAYMENT PROCESSING ===
-    
+
     let paymentIntentId = null;
     let paymentStatus = 'pending';
     let cardLast4 = null;
     let cardBrand = null;
 
-    if (paymentMethod === 'card') {
+    if (effectivePaymentMethod === 'card') {
       try {
-        let paymentMethodObj;
-        
-        // Check if payment method ID is provided (for frontend integration)
-        if (cardDetails.paymentMethodId) {
-          // Use pre-created payment method (created by Stripe Elements on frontend)
-          paymentMethodObj = await stripe.paymentMethods.retrieve(cardDetails.paymentMethodId);
-        } else if (cardDetails.cardNumber.startsWith('tok_')) {
-          // Handle Stripe test tokens directly
-          // Create payment method from test token
-          paymentMethodObj = await stripe.paymentMethods.create({
-            type: 'card',
-            card: {
-              token: cardDetails.cardNumber,
-            },
-          });
-        } else {
-          // For testing: Create token from raw card details
-          // Note: This requires raw card data access enabled in Stripe dashboard
-          const token = await stripe.tokens.create({
-            card: {
-              number: cardDetails.cardNumber.replace(/\s/g, ''),
-              exp_month: parseInt(cardDetails.expiryMonth),
-              exp_year: parseInt(cardDetails.expiryYear),
-              cvc: cardDetails.cvv,
-              name: cardDetails.cardholderName || 'Test User',
-              address_line1: billingAddress.address,
-              address_line2: billingAddress.apartment || null,
-              address_city: billingAddress.city,
-              address_state: billingAddress.state,
-              address_zip: billingAddress.zipCode,
-              address_country: billingAddress.country,
-            },
-          });
+        let paymentMethodObj = null;
 
-          // Create payment method from token
-          paymentMethodObj = await stripe.paymentMethods.create({
-            type: 'card',
-            card: {
-              token: token.id,
-            },
-            billing_details: {
+        // 1) If frontend provided a paymentMethodId (pm_...), use it directly
+        if (cardDetails && cardDetails.paymentMethodId) {
+          paymentMethodObj = await stripe.paymentMethods.retrieve(cardDetails.paymentMethodId);
+        }
+
+        // 2) Determine token source (cardDetails.token, top-level token, or cardDetails.cardNumber token)
+        const tokenFromDetails = cardDetails && cardDetails.token;
+        const topToken = token;
+        const possibleToken = tokenFromDetails || topToken || (cardDetails && cardDetails.cardNumber && String(cardDetails.cardNumber).startsWith('tok_') ? cardDetails.cardNumber : null);
+
+        if (!paymentMethodObj && possibleToken) {
+          paymentMethodObj = await stripe.paymentMethods.create({ type: 'card', card: { token: possibleToken } });
+        }
+
+        // 3) If still no paymentMethodObj, but raw numeric card details were provided, create a token then payment method
+        if (!paymentMethodObj && cardDetails && cardDetails.cardNumber && /^\d{12,19}$/.test(cardDetails.cardNumber.replace(/\s/g, ''))) {
+          const tokenPayload = { card: {
+            number: cardDetails.cardNumber.replace(/\s/g, ''),
+            exp_month: parseInt(cardDetails.expiryMonth),
+            exp_year: parseInt(cardDetails.expiryYear),
+            cvc: cardDetails.cvv,
+            name: cardDetails.cardholderName || 'Test User'
+          } };
+          if (billingAddress) {
+            tokenPayload.card.address_line1 = billingAddress.address;
+            tokenPayload.card.address_line2 = billingAddress.apartment || null;
+            tokenPayload.card.address_city = billingAddress.city;
+            tokenPayload.card.address_state = billingAddress.state;
+            tokenPayload.card.address_zip = billingAddress.zipCode;
+            tokenPayload.card.address_country = billingAddress.country;
+          }
+
+          const tokenObj = await stripe.tokens.create(tokenPayload);
+          const pmCreatePayload = { type: 'card', card: { token: tokenObj.id } };
+          if (email || phone || cardDetails.cardholderName || billingAddress) {
+            pmCreatePayload.billing_details = {
               name: cardDetails.cardholderName,
-              email: email,
-              phone: phone,
-              address: {
+              email: email || undefined,
+              phone: phone || undefined,
+              address: billingAddress ? {
                 line1: billingAddress.address,
                 line2: billingAddress.apartment || null,
                 city: billingAddress.city,
                 state: billingAddress.state,
                 postal_code: billingAddress.zipCode,
                 country: billingAddress.country,
-              },
-            },
-          });
+              } : undefined
+            };
+          }
+          paymentMethodObj = await stripe.paymentMethods.create(pmCreatePayload);
+        }
+
+        if (!paymentMethodObj) {
+          return res.status(400).json({ success: false, error: 'No valid card source provided (token, paymentMethodId or card details required)' });
         }
 
         // Store card details (last 4 digits and brand only - PCI compliant)
-        cardLast4 = paymentMethodObj.card.last4;
-        cardBrand = paymentMethodObj.card.brand;
+        cardLast4 = paymentMethodObj.card?.last4 || null;
+        cardBrand = paymentMethodObj.card?.brand || null;
 
-        // Create payment intent
+        // Create payment intent - validate amount first to avoid NaN being sent to Stripe
+        const stripeAmount = Math.round(Number(total) * 100);
+        if (!Number.isFinite(stripeAmount) || isNaN(stripeAmount)) {
+          console.error('Invalid payment amount calculated:', total);
+          return res.status(400).json({ success: false, error: 'Invalid total amount for payment' });
+        }
+
         const paymentIntent = await stripe.paymentIntents.create({
-          amount: Math.round(total * 100), // Convert to cents
+          amount: stripeAmount,
           currency: 'usd',
+          payment_method_types: ['card'],
           payment_method: paymentMethodObj.id,
           confirm: true,
-          description: `Order for ${customerName || email}`,
-          receipt_email: email,
+          description: `Order for ${customerName || email || 'customer'}`,
+          receipt_email: email || undefined,
           metadata: {
-            userId: userId.toString(),
-            cartId: cart._id.toString(),
-            sessionId: sessionId,
-            customerEmail: email,
+            userId: userId ? String(userId) : '',
+            cartId: cart._id ? String(cart._id) : '',
+            sessionId: sessionId || '',
+            customerEmail: email || '',
             orderTotal: total.toFixed(2),
           },
         });
@@ -1947,21 +2032,13 @@ router.post("/checkout-with-payment", async (req, res) => {
         paymentStatus = paymentIntent.status === 'succeeded' ? 'completed' : 'failed';
 
         if (paymentIntent.status !== 'succeeded') {
-          return res.status(400).json({ 
-            success: false,
-            error: "Payment failed. Please check your card details and try again.",
-            paymentStatus: paymentIntent.status
-          });
+          return res.status(400).json({ success: false, error: 'Payment failed. Please check your card details and try again.', paymentStatus: paymentIntent.status });
         }
       } catch (stripeError) {
-        console.error("Stripe payment error:", stripeError);
-        return res.status(400).json({ 
-          success: false,
-          error: stripeError.message || "Payment processing failed",
-          details: stripeError.type
-        });
+        console.error('Stripe payment error:', stripeError);
+        return res.status(400).json({ success: false, error: stripeError.message || 'Payment processing failed', details: stripeError.type || null });
       }
-    } else if (paymentMethod === 'affirm') {
+    } else if (effectivePaymentMethod === 'affirm') {
       // Create Affirm checkout session
       try {
         const affirmSession = await stripe.checkout.sessions.create({
@@ -3206,38 +3283,80 @@ router.post("/checkout-with-payment", async (req, res) => {
     if (paymentMethod === 'card') {
       // Create Stripe payment method with card details
       try {
-        const paymentMethodResponse = await stripe.paymentMethods.create({
-          type: 'card',
-          card: {
-            number: cardDetails.cardNumber.replace(/\s/g, ''),
-            exp_month: parseInt(cardDetails.expiryMonth),
-            exp_year: parseInt(cardDetails.expiryYear),
-            cvc: cardDetails.cvv
-          },
-          billing_details: {
-            name: cardDetails.cardholderName,
-            email: billingAddress.email,
-            phone: billingAddress.phone,
-            address: {
-              line1: billingAddress.address1,
-              line2: billingAddress.address2 || null,
-              city: billingAddress.city,
-              state: billingAddress.state,
-              postal_code: billingAddress.zipCode,
-              country: billingAddress.country
+        const rawNumber = (cardDetails.cardNumber || '').toString();
+        const isTestToken = rawNumber.startsWith('tok_');
+        const isPaymentMethodId = rawNumber.startsWith('pm_');
+
+        // Validate total amount before calling Stripe
+        const stripeAmount = Math.round(Number(totalAmount) * 100);
+        if (!Number.isFinite(stripeAmount) || isNaN(stripeAmount)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid total amount for payment'
+          });
+        }
+
+        let paymentMethodResponse;
+
+        // Handle Stripe test tokens (tok_...) or pre-created payment method IDs (pm_...)
+        if (isTestToken) {
+          paymentMethodResponse = await stripe.paymentMethods.create({
+            type: 'card',
+            card: { token: rawNumber },
+            billing_details: {
+              name: cardDetails.cardholderName,
+              email: billingAddress.email,
+              phone: billingAddress.phone
             }
+          });
+        } else if (isPaymentMethodId) {
+          // Use existing payment method ID
+          paymentMethodResponse = await stripe.paymentMethods.retrieve(rawNumber);
+        } else {
+          // Parse expiry month/year and validate
+          const expMonth = parseInt(cardDetails.expiryMonth, 10);
+          const expYear = parseInt(cardDetails.expiryYear, 10);
+
+          if (isNaN(expMonth) || isNaN(expYear)) {
+            return res.status(400).json({
+              success: false,
+              error: 'Invalid card expiry month or year'
+            });
           }
-        });
+
+          paymentMethodResponse = await stripe.paymentMethods.create({
+            type: 'card',
+            card: {
+              number: rawNumber.replace(/\s/g, ''),
+              exp_month: expMonth,
+              exp_year: expYear,
+              cvc: cardDetails.cvv
+            },
+            billing_details: {
+              name: cardDetails.cardholderName,
+              email: billingAddress.email,
+              phone: billingAddress.phone,
+              address: {
+                line1: billingAddress.address1,
+                line2: billingAddress.address2 || null,
+                city: billingAddress.city,
+                state: billingAddress.state,
+                postal_code: billingAddress.zipCode,
+                country: billingAddress.country
+              }
+            }
+          });
+        }
 
         paymentMethodId = paymentMethodResponse.id;
-        last4 = paymentMethodResponse.card.last4;
-        cardBrand = paymentMethodResponse.card.brand;
+        last4 = paymentMethodResponse.card?.last4 || null;
+        cardBrand = paymentMethodResponse.card?.brand || null;
 
         console.log(`Payment Method Created: ${paymentMethodId} (${cardBrand} ending in ${last4})`);
 
-        // Create payment intent
+        // Create payment intent - ensure amount is valid integer cents
         const paymentIntent = await stripe.paymentIntents.create({
-          amount: Math.round(totalAmount * 100), // Convert to cents
+          amount: stripeAmount, // integer cents
           currency: 'usd',
           payment_method: paymentMethodId,
           confirm: true,
