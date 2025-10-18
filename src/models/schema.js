@@ -872,7 +872,13 @@ const schemas = {
 
     // Relationships and Occasions
     relationship: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Relation' }],
+    relationshipNames: [{
+    type: String
+  }],
     occasion: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Occasion' }],
+  occasionNames: [{
+    type: String
+  }],
 
     // Diamond Type Configuration
     diamondType: {
