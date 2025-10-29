@@ -3,6 +3,7 @@ const Schema = require('../models/schema.js');
 const uuid = require('uuid');
 const ApiError = require('../utils/ApiError');
 const { uploadToAzureBlob, deleteFromAzureBlob } = require('../services/azureStorageService'); // Import the service
+const { uploadFilesByFieldName } = require('../services/optimizedUploadService'); // Import optimized upload service
 const updateExchangeRates = require('../utils/exchangeRateUpdater'); // Import the exchange rate updater
 const logAction = require('../utils/logAction'); // Import the logging utility
 const {
@@ -31,6 +32,62 @@ exports.insert = async (req, res, next) => {
   const hasSequence = Model.schema.paths['sequence'];
 
   try {
+    // --- Helper Function: Enrich Jewelry Data ---
+    const enrichJewelryData = async (data) => {
+      if (indexName !== 'jewelry') return data;
+
+      const enrichedData = { ...data };
+
+      // Fetch relationship names
+      if (data.relationship && Array.isArray(data.relationship) && data.relationship.length > 0) {
+        try {
+          const RelationModel = mongoose.models['relationModel'] || 
+            mongoose.model('relationModel', Schema['relation'], 'relations');
+          
+          const relationIds = data.relationship.map(id => 
+            typeof id === 'object' && id.$oid ? mongoose.Types.ObjectId(id.$oid) : mongoose.Types.ObjectId(id)
+          );
+          
+          const relations = await RelationModel.find(
+            { _id: { $in: relationIds }, isDeleted: false },
+            { name: 1 }
+          ).lean();
+          
+          enrichedData.relationshipNames = relations.map(r => r.name);
+          console.log(`Added ${relations.length} relationship names:`, enrichedData.relationshipNames);
+        } catch (err) {
+          console.error('Error fetching relationships:', err);
+          enrichedData.relationshipNames = [];
+        }
+      }
+
+      // Fetch occasion names
+      if (data.occasion && Array.isArray(data.occasion) && data.occasion.length > 0) {
+        try {
+          const OccasionModel = mongoose.models['occasionModel'] || 
+            mongoose.model('occasionModel', Schema['occasion'], 'occasions');
+          
+          const occasionIds = data.occasion.map(id => 
+            typeof id === 'object' && id.$oid ? mongoose.Types.ObjectId(id.$oid) : mongoose.Types.ObjectId(id)
+          );
+          
+          const occasions = await OccasionModel.find(
+            { _id: { $in: occasionIds }, isDeleted: false },
+            { name: 1 }
+          ).lean();
+          
+          enrichedData.occasionNames = occasions.map(o => o.name);
+          console.log(`Added ${occasions.length} occasion names:`, enrichedData.occasionNames);
+        } catch (err) {
+          console.error('Error fetching occasions:', err);
+          enrichedData.occasionNames = [];
+        }
+      }
+
+      return enrichedData;
+    };
+
+    // --- BLOG HANDLING ---
     if (indexName === 'blog') {
       console.log('Inserting blog');
 
@@ -41,7 +98,7 @@ exports.insert = async (req, res, next) => {
           .json({ success: false, message: 'No files uploaded or invalid file format.' });
       }
 
-      let data = { ...body }; // << Important initialization
+      let data = { ...body };
 
       const bannerImageFile = req.files.find((file) => file.fieldname === 'bannerImage');
       const thumbnailImageFile = req.files.find((file) => file.fieldname === 'thumbnailImage');
@@ -118,54 +175,84 @@ exports.insert = async (req, res, next) => {
     }
 
     const currentSchemaImageFields = Schema._imageFields[indexName];
-    //  If sequence exists in schema, DO NOT allow bulk insert
+    
+    // If sequence exists in schema, DO NOT allow bulk insert
     if (isBulk && hasSequence) {
       return next(
         new ApiError(400, `"${indexName}" does not support bulk insert due to sequence handling.`)
       );
     }
 
-    //  SINGLE INSERT (With file upload, sequence, images, etc.)
+    // --- SINGLE INSERT ---
     if (!isBulk) {
-      const data = { ...body };
-      const currentSchemaImageFields = Schema._imageFields[indexName];
+      let data = { ...body };
 
       // --- Handle File Uploads ---
       if (req.files && req.files.length > 0 && currentSchemaImageFields) {
-        const uploadPromises = [];
-        const uploadedFileMap = {};
+        console.log(`Starting file upload for ${indexName}: ${req.files.length} files`);
+        const startTime = Date.now();
 
-        for (const file of req.files) {
-          const fieldName = file.fieldname;
-          const fieldType = currentSchemaImageFields[fieldName];
+        // Use optimized upload for jewelry (handles 70-80+ images efficiently)
+        if (indexName === 'jewelry') {
+          const uploadOptions = {
+            compress: false, // NO COMPRESSION - maintains original quality
+            batchSize: 10 // Process 10 files at a time for speed
+          };
 
-          if (fieldType === 'single') {
-            const promise = uploadToAzureBlob(
-              file.buffer,
-              file.originalname,
-              indexName.toLowerCase()
-            ).then((imageUrl) => {
-              uploadedFileMap[fieldName] = imageUrl;
-            });
-            uploadPromises.push(promise);
-          } else if (fieldType === 'multiple') {
-            if (!uploadedFileMap[fieldName]) {
-              uploadedFileMap[fieldName] = [];
-            }
-            const promise = uploadToAzureBlob(file.buffer, file.originalname, indexName).then(
-              (imageUrl) => {
-                uploadedFileMap[fieldName].push(imageUrl);
+          const uploadedFileMap = await uploadFilesByFieldName(
+            req.files,
+            currentSchemaImageFields,
+            indexName.toLowerCase(),
+            uploadOptions
+          );
+
+          Object.assign(data, uploadedFileMap);
+          
+          const endTime = Date.now();
+          console.log(`Jewelry upload completed: ${req.files.length} files in ${(endTime - startTime) / 1000}s (Full Quality - No Compression)`);
+        } else {
+          // Standard upload for other entities
+          const uploadPromises = [];
+          const uploadedFileMap = {};
+
+          for (const file of req.files) {
+            const fieldName = file.fieldname;
+            const fieldType = currentSchemaImageFields[fieldName];
+
+            if (fieldType === 'single') {
+              const promise = uploadToAzureBlob(
+                file.buffer,
+                file.originalname,
+                indexName.toLowerCase()
+              ).then((imageUrl) => {
+                uploadedFileMap[fieldName] = imageUrl;
+              });
+              uploadPromises.push(promise);
+            } else if (fieldType === 'multiple') {
+              if (!uploadedFileMap[fieldName]) {
+                uploadedFileMap[fieldName] = [];
               }
-            );
-            uploadPromises.push(promise);
-          } else {
-            console.warn(`Invalid field "${fieldName}" in image upload for "${indexName}"`);
+              const promise = uploadToAzureBlob(file.buffer, file.originalname, indexName).then(
+                (imageUrl) => {
+                  uploadedFileMap[fieldName].push(imageUrl);
+                }
+              );
+              uploadPromises.push(promise);
+            } else {
+              console.warn(`Invalid field "${fieldName}" in image upload for "${indexName}"`);
+            }
           }
-        }
 
-        await Promise.all(uploadPromises);
-        Object.assign(data, uploadedFileMap);
+          await Promise.all(uploadPromises);
+          Object.assign(data, uploadedFileMap);
+          
+          const endTime = Date.now();
+          console.log(`Upload completed for ${indexName}: ${req.files.length} files in ${(endTime - startTime) / 1000}s`);
+        }
       }
+
+      // --- ENRICH JEWELRY DATA ---
+      data = await enrichJewelryData(data);
 
       // Audit Fields
       data.createdBy = userId;
@@ -189,6 +276,23 @@ exports.insert = async (req, res, next) => {
         await updateExchangeRates();
       }
 
+      // Logging
+      if (req.user) {
+        try {
+          await logAction({
+            userId: req.user._id,
+            userEmail: req.user.email,
+            userRole: req.user.role,
+            action: 'create',
+            collection: indexName,
+            payload: savedData
+          });
+          console.log('Insert logged successfully');
+        } catch (err) {
+          console.error('Insert logging failed:', err);
+        }
+      }
+
       return res.status(201).json({
         success: true,
         data: savedData,
@@ -196,9 +300,9 @@ exports.insert = async (req, res, next) => {
       });
     }
 
-    //  BULK INSERT (only if no sequence field)
+    // --- BULK INSERT ---
     const now = new Date().toISOString();
-    const bulkData = body.map((entry) => ({
+    let bulkData = body.map((entry) => ({
       ...entry,
       createdBy: userId,
       updatedBy: userId,
@@ -208,7 +312,12 @@ exports.insert = async (req, res, next) => {
       updatedOn: now
     }));
 
-    const insertedDocs = await Model.insertMany(bulkData, { ordered: false }); // `ordered: false` skips failed docs
+    // Enrich all jewelry items in bulk
+    if (indexName === 'jewelry') {
+      bulkData = await Promise.all(bulkData.map(item => enrichJewelryData(item)));
+    }
+
+    const insertedDocs = await Model.insertMany(bulkData, { ordered: false });
 
     if (indexName === 'exchangerate') {
       await updateExchangeRates();

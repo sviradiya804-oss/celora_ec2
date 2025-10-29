@@ -5,9 +5,17 @@ const ApiError = require('../utils/ApiError');
 // Get Wishlist (with pagination)
 exports.getWishlist = async (req, res, next) => {
   try {
-    const userId = req.user._id;
+    const userId = req.user?._id;
     if (!userId) {
-      return res.status(401).json({ success: false, message: 'User not authenticated' });
+      // Return empty wishlist for unauthenticated users
+      return res.status(200).json({
+        data: [],
+        page: 1,
+        limit: 10,
+        totalPages: 0,
+        totalResults: 0,
+        message: 'Please login to view your wishlist'
+      });
     }
   console.log('Fetching wishlist for user:', userId);
   const Wishlist = mongoose.models['wishlistModel'] || mongoose.model('wishlistModel', Schema['wishlist'], 'wishlists');

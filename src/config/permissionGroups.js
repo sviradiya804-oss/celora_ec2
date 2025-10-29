@@ -85,9 +85,6 @@ const PAGE_GROUPS = {
   'packaging': ['packaging'],
   
   // Social Post Group
-  'socialpost': ['socialposts', 'socialpost'],
-  
-  // Virtual Appointment Group
   'virtual-appointment': ['virtualappointments', 'virtualappointment'],
   
   // Add Blog Group
@@ -136,7 +133,7 @@ const GUEST_PUBLIC_RESOURCES = [
 'inquiry','addbanners','retailer','coupons','full-discount','top-header-intro','intro-popup',
 'promotional-stripe','carat-size','subscribers','user-list','packaging','socialpost',
 'virtual-appointment','add-blog','blog-list','users','role&permission','wishlist','cart',
-'payment','contactus'
+'payment','contactus','diamond','vendordiamond','vendorDiamond'
 ];
 
 // Get group for a resource
@@ -146,9 +143,11 @@ const getGroupForResource = (resource) => {
 
 // Check if resource is public for GUEST users
 const isPublicResource = (resource, action = 'read') => {
-  if (action !== 'read') return false;
   const normalizedResource = (resource || '').toLowerCase();
-  return GUEST_PUBLIC_RESOURCES.includes(normalizedResource);
+  if (action === 'read' || (action === 'create' && normalizedResource === 'retailer')) {
+    return GUEST_PUBLIC_RESOURCES.includes(normalizedResource);
+  }
+  return false;
 };
 
 // Get all resources in a group

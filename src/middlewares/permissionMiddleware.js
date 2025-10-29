@@ -64,7 +64,7 @@ const checkPermission = (action) => {
         user = populatedUser;
       }
 
-      const resource = req.params.indexName;
+      const resource = req.params.indexName || 'cart';
 
       const rolePerms = normalizePermissions(user.role?.permissions || []);
       const userPerms = normalizePermissions(user.permissions || []);
@@ -85,22 +85,24 @@ const checkPermission = (action) => {
 
       // Check direct resource permission first
       let actionsForResource = permissionMap.get(resource) || new Set();
-      
+
+      console.log(`[Permission Debug] Resource: ${resource}, Actions: ${Array.from(actionsForResource)}`);
+
       // If no direct permission, check group permission
       if (!actionsForResource.has(action)) {
         const group = getGroupForResource(resource);
         if (group) {
           actionsForResource = permissionMap.get(group) || new Set();
-          console.log(`[Permission] Checking group '${group}' for resource '${resource}', actions: ${Array.from(actionsForResource)}`);
+          console.log(`[Permission Debug] Group: ${group}, Actions: ${Array.from(actionsForResource)}`);
         }
       }
-      
+
       if (!actionsForResource.has(action)) {
-        console.log(`[Permission] Access denied - Resource: ${resource}, Group: ${getGroupForResource(resource)}, Action: ${action}, Available: ${Array.from(actionsForResource)}`);
+        console.log(`[Permission Debug] Access denied - Resource: ${resource}, Group: ${getGroupForResource(resource)}, Action: ${action}, Available: ${Array.from(actionsForResource)}`);
         return res.status(403).json({ message: "Forbidden: You don't have permission." });
       }
-      
-      console.log(`[Permission] Access granted - Resource: ${resource}, Action: ${action}`);
+
+      console.log(`[Permission Debug] Access granted - Resource: ${resource}, Action: ${action}`);
 
       return next();
     } catch (err) {

@@ -15,7 +15,18 @@ const methodToActionMap = {
 
 exports.protect = async (req, res, next) => {
   const action = methodToActionMap[req.method];
-  const resource = req.params.indexName;
+  
+  // Extract resource from params or from URL path
+  let resource = req.params.indexName;
+  if (!resource) {
+    // Extract resource from path for specific routes like /api/wishlist, /api/cart, etc.
+    // Use req.originalUrl to get the full path since req.path is relative to the router
+    const fullPath = req.originalUrl || req.path;
+    const pathSegments = fullPath.split('/').filter(segment => segment);
+    if (pathSegments.length >= 2 && pathSegments[0] === 'api') {
+      resource = pathSegments[1];
+    }
+  }
 
   try {
     // If an Authorization header is present, always validate token and populate req.user.
@@ -43,22 +54,15 @@ exports.protect = async (req, res, next) => {
     const publicAllowed = isPublicResource(normalizedResource, action);
 
     if (publicAllowed) {
-      console.log(`[Auth] Public route allowed for guests: ${req.method} ${req.path} -> ${normalizedResource}#${action}`);
+      console.log(`[Auth] Public route allowed for guests: ${req.method} ${req.originalUrl || req.path} -> ${normalizedResource}#${action}`);
       return next();
     }
 
     // No token and not public
-    return res.status(401).json({ message: 'Not authorized' });
+    return res.status(401).json({ message: 'Unauthorized: Token required' });
   } catch (err) {
-    // Surface concise jwt verification info for debugging without logging secrets
-    try {
-      const tokenLen = (typeof token === 'string') ? token.length : 0;
-      console.error('[Auth Error]', { name: err.name, message: err.message, tokenLen });
-    } catch (e) {
-      console.error('[Auth Error] (failed to log details)', e);
-    }
-
-    return res.status(401).json({ message: 'Token failed or unauthorized' });
+    console.error(`[Auth] Error in protect middleware: ${err.message}`);
+    return res.status(401).json({ message: 'Unauthorized: Invalid token' });
   }
 };
 
