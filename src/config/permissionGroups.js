@@ -19,7 +19,7 @@ const PAGE_GROUPS = {
   'helddiamonds': ['helddiamond'],
   
   // Price Management Group
-  'pricemanagement': ['shape','exchangerate', 'metalPrice', 'otherPrice', 'labourcost', 'diamondmarkup', 'diamondrate', 'shapegemstoneDR', 'shapegemstoneLC'],
+  'pricemanagement': ['shape','exchangerate', 'metalPrice', 'otherPrice', 'labourcost', 'diamondmarkup', 'diamondrate', 'shapegemstoneDR', 'shapegemstoneLC','ringsize'],
   
   // Jewelry Style Group
   'jewelrystyle': ['braceletsubtypelist','occasion','relation','engagementsubtypelist','weddingbandssubtypelist','pendentsubtypelist','earringssubtypelist','braceletsubtypelist'],

@@ -927,7 +927,12 @@ const schemas = {
   
   // Available Ring Sizes (if applicable)
   availableRingSizes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'RingSize' }],
+  stoneSize : [{ 
+    stonesizeValue : { type: String }, // e.g., "0.5 Carat"
+    stonesizeid : { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
   
+  
+  }], // Default stone size
  centerStoneVariation: [{
   // Select all option
   selectAll: { type: Boolean, default: false },
@@ -936,11 +941,15 @@ const schemas = {
   selectedStones: [{
     stoneReference: { 
       type: mongoose.Schema.Types.ObjectId, 
-      ref: 'shapegemstoneDR' 
+         refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR 
     },
     stoneName: { type: String }, // Store the actual name for quick access
     stoneCode: { type: String }, // Store the stone code for quick access
-    isSelected: { type: Boolean, default: false }
+    isSelected: { type: Boolean, default: false },
+    stoneShape : { type : String },
+    caratSize: { type: String },
+      weight: { type: Number },
+    stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
   }],
   
   // Accent stones configuration
@@ -948,12 +957,14 @@ const schemas = {
     stoneName: { type: String }, // e.g., "Blue Topaz(DRBT)"
     stoneReference: { 
       type: mongoose.Schema.Types.ObjectId, 
-      ref: 'shapegemstoneDR' 
+      refPath: 'stoneReferenceType' // Dynamic reference to shapegemstoneLC or shapegemstoneDR
     },
     stoneShape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' },
-    stoneSize: { type: mongoose.Schema.Types.ObjectId, ref: 'caratSize' },
+    caratSize: { type: String },
+    weight: { type: Number },
     stoneCount: { type: Number },
-    stoneType: { type: String }
+    stoneType: { type: String },
+    stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
   }]
 }],
   
@@ -1050,66 +1061,109 @@ const schemas = {
     baseCurrency: { type: String, default: 'USD' }, // Base currency
     exchangeRate: { type: mongoose.Schema.Types.ObjectId, ref: 'exchangerate' }, // Reference to exchange rate schema
     
-    // Base jewelry pricing
+  // Variations Array
+  variations: [{
+   metal: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
+      name: { type: String },   // e.g. 14K, 18K, 22K
+    },
+    diamond: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: 'diamondRate' },
+      shape: { type: String },
+      color: { type: String },
+      size: { type: String },       // e.g. "10x5 mm"
+      weight: { type: Number },     // carat weight
+      pricePerCt: { type: Number }, // from diamondRate
+      totalRate: { type: Number }   // computed: weight * pricePerCt
+    },
+    labourCost: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: 'LabourRate' },
+      pricePerGram: { type: Number, default: 0 },
+      totalCost: { type: Number, default: 0 }
+    },
+    totalPrice: { type: Number, default: 0 }, // final computed price for this variation
+    isAvailable: { type: Boolean, default: true }
+  }],
+     // Array so each metal type (14K, 18K, etc.) can have its own pricing
+  metalPricing: [{
+    metal: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
+      name: { type: String } // e.g., "14K", "18K", "Platinum"
+    },
+
+    // Final Price (quick filter)
     finalPrice: {
       natural: { type: Number, default: 0 },
       lab: { type: Number, default: 0 }
     },
+
+    // Base cost
     cost: { type: Number, default: 0 },
+
+    // Profit margin
     profit: {
       natural: { type: Number, default: 0 },
       lab: { type: Number, default: 0 }
     },
-    
+
     // Metal pricing
     metalCost: {
-      pricePerGram: { type: Number, default: 0 }, // e.g., $90/gram
-      totalCost: { type: Number, default: 0 }
+      pricePerGram: {
+        natural: { type: Number, default: 0 },
+        lab: { type: Number, default: 0 }
+      },
+      totalCost: {
+        natural: { type: Number, default: 0 },
+        lab: { type: Number, default: 0 }
+      }
     },
-    
-    // Labour cost - Reference to existing labour cost schema
+
+    // Labour cost (same for natural & lab if not specified)
     labourCost: {
-      
-      pricePerGram: { type: Number, default: 0 }, // e.g., $18/gram
+      pricePerGram: { type: Number, default: 0 },
       totalCost: { type: Number, default: 0 }
     },
-    
-    // Total metal + labour
-    totalMetalLabour: { type: Number, default: 0 },
-    
-    
-    
-    // Total before diamonds
-    totalMetalLabourGst: { type: Number, default: 0 },
-    
+
+    // Total Metal + Labour
+    totalMetalLabour: {
+      natural: { type: Number, default: 0 },
+      lab: { type: Number, default: 0 }
+    },
+
+    // Metal + Labour + GST
+    totalMetalLabourGst: {
+      natural: { type: Number, default: 0 },
+      lab: { type: Number, default: 0 }
+    },
+
     // Diamond costs
     diamondRateCost: {
       natural: { type: Number, default: 0 },
       lab: { type: Number, default: 0 }
     },
-   
+
     totalDiamondRate: {
       natural: { type: Number, default: 0 },
       lab: { type: Number, default: 0 }
     },
-    
-    // Final totals
+
+    // Totals
     totalAmount: {
       natural: { type: Number, default: 0 },
       lab: { type: Number, default: 0 }
     },
-    
+
     // Additional charges
     shippingCharges: { type: Number, default: 90 },
     packagingCharges: { type: Number, default: 20 },
-    
-    // Grand total
+
+    // Grand Total
     grandTotal: {
       natural: { type: Number, default: 0 },
       lab: { type: Number, default: 0 }
     }
+  }]
   },
-
   
 
   // Discounts
@@ -2016,305 +2070,6 @@ const schemas = {
     options: [{ type: String }], // Selected options or variants
     discountName: { type: String },
     description: { type: String },
-    discountType: { type: String, enum: ['Natural Discount', 'Lab Discount'] },
-    flatDiscount: {
-      percentage: { type: Number },
-      validTill: { type: Date }
-    },
-    isDeleted: { type: Boolean, default: false }
-  },
-  // coupon: {
-  //   couponId: { type: String },
-  //   couponName: { type: String },
-  //   couponCode: { type: String },
-  //   minimumAmount: { type: Number },
-  //   dateRange: {
-  //     start: { type: Date },
-  //     end: { type: Date }
-  //   },
-  //   discountType: { type: String }, // e.g., 'Percentage', 'Flat', etc.
-  //   discountValue: { type: Number },
-  //   allowThisCoupon: { type: Boolean },
-  //   categoryWise: { type: Boolean },
-  //   productWise: { type: Boolean },
-  //   options: [{ type: String }], // Selected options or product variants
-  //   couponImage: { type: String } // Image URL or path
-  // },
-  priceManagement: {
-    priceManagementId: { type: String },
-    exchangeRates: [
-      {
-        country: { type: String },
-        currencyCode: { type: String },
-        rate: { type: Number },
-        symbol: { type: String },
-        flags: { type: String }, // e.g., 'us'
-        active: { type: Boolean }
-      }
-    ],
-    metalDetails: [
-      {
-        metalType: { type: String }, // e.g., Gold, Silver
-        metalCode: { type: String } // e.g., GOLD, SILVER
-      }
-    ],
-    metalColors: [
-      {
-        metalType: { type: String }, // e.g., Gold
-        metalColor: { type: String }, // e.g., Yellow Gold
-        metalColorCode: { type: String } // e.g., YG
-      }
-    ],
-    otherPrice: { type: Number },
-    diamondRates: { type: Number }
-  },
-
-  // --- Products ---
-  inventory: {
-    inventoryId: { type: String },
-    jewelryType: { type: String, required: true },
-    averageWidth: { type: Number, required: true }, // in mm
-    relationship: { type: String }, // e.g., Sister, Wife, etc.
-    cadCode: { type: String, required: true },
-    occasion: { type: String }, // e.g., Festival
-    title: { type: String, required: true },
-    subType: { type: String, required: true }, // e.g., Vintage
-    subTitle: { type: String },
-    slug: { type: String },
-    description: { type: String },
-
-    metaDetails: {
-      metaDetailsId: { type: String },
-      metaTitle: { type: String },
-      metaDescription: { type: String }
-    },
-
-    estimatedShippingDays: { type: Number, required: true },
-
-    metals: {
-      category: { type: String }, // e.g., Gold, Silver
-      variants: [{ type: String }] // e.g., '18k White Gold', 'Yellow Gold Plated'
-    },
-
-    metalsWeight: {
-      metalsWeightId: { type: String },
-      '10k': { type: Number },
-      '14k': { type: Number },
-      '18k': { type: Number },
-      'Silver 925': { type: Number }
-    },
-
-    jewelryTypeMode: {
-      jewelryTypeModeId: { type: String },
-      premadeJewelry: { type: Boolean },
-      customJewelry: { type: Boolean }
-    },
-
-    diamondType: { type: String, enum: ['Natural', 'Lab', 'Both'] },
-
-    pricingMode: {
-      autoPricing: { type: Boolean },
-      manualPricing: { type: Boolean }
-    },
-
-    centerStone: {
-      centerStoneId: { type: String },
-      stoneShapes: [{ type: String }], // e.g., Round, Oval, etc.
-      stoneSizes: [{ type: Number }], // Carat sizes
-      variations: [{ type: String }] // e.g., Red Diamond, Ruby, etc.
-    },
-
-    lcVariations: [{ lcVariationId: { type: String }, value: { type: String } }], // Lab-Created stones
-
-    defaultMetal: { type: String }, // e.g., 14K Yellow Gold
-    defaultShape: { type: String } // e.g., Oval
-  },
-  // collection: {
-  //   name: { type: String },
-  //   description: { type: String },
-  //   desktopImage: { type: String }, // Image URL or file path (21:9 aspect ratio)
-  //   mobileImage: { type: String }, // Image URL or file path (1:1 aspect ratio)
-  //   jewelrySkus: [{ type: String }]
-  // },
-
-
-  _imageFields: {
-    blog: {
-      bannerImage: 'single', // Indicates it's a single image field
-      thumbnailImage: 'single',
-      blogImage: 'single' // If you had a field like 'blogImage': 'single'
-    },
-    packaging: {
-      imageUrl: 'single'
-    },
-    introPopup: {
-      imageUrl: 'single'
-    },
-    banner: {
-      webMedia: 'single',
-      mobileMedia: 'single'
-    },
-    metalcolor: {
-      metalColorImage: 'single'
-    },
-    shape: {
-      shapeImgeurl: 'multiple', // URL to the image of the shape(both vector& Normal)
-      shapeWithColorurl: 'multiple', // URL for color& cut variations(g,h,i,j,k)
-      shapecuturl: 'multiple', //excelent,verygood etc
-      shapeMeasurementurl: 'multiple', // e.g front view ,side view
-        /// Image field
-      EX: 'single',
-      F: 'single',
-      G: 'single',
-      GD: 'single',
-      H: 'single',
-      HI: 'single',
-      I: 'single',
-      J: 'single',
-      K: 'single',
-      PVT: 'single',
-      VG: 'single',
-      image: 'single',
-      image2: 'single',
-      diamond_front_image : 'single',
-      diamond_side_image : 'single',
-
-    },
-    shapegemstoneLC: {
-      shapeImgeurl: 'single'
-    },
-    shapegemstoneDR: {
-      shapeImgeurl: 'single'
-    },
-    socialpost: {
-      video: 'single'
-    },
-    engagementsubtypelist: {
-      imageUrl: 'single' // Image URL or file path for Engagement Sub Type
-    },
-    weddingbandssubtypelist: {
-      imageUrl: 'single' // Image URL or file path for Wedding Bands Sub Type
-    },
-    earringssubtypelist: {
-      imageUrl: 'single' // Image URL or file path for Earrings Sub Type
-    },
-    braceletsubtypelist: {
-      imageUrl: 'single' // Image URL or file path for Bracelet Sub Type
-    },
-    pendentsubtypelist: {
-      imageUrl: 'single' // Image URL or file path for Pendant Sub Type
-    },
-    'highlight-engagement-products': {
-      desktopImage: 'single',
-      mobileImage: 'single'
-    },
-    'highlight-earrings-products': {
-      desktopImage: 'single',
-      mobileImage: 'single'
-    },
-    'highlight-pendant-products': {
-      desktopImage: 'single',
-      mobileImage: 'single'
-    },
-    'highlight-bracelet-products': {
-      desktopImage: 'single',
-      mobileImage: 'single'
-    },
-    'highlight-weddingbands-products': {
-      desktopImage: 'single',
-      mobileImage: 'single'
-    },
-    retailer : {
-       identityproofUrl: 'single', // URL for identity proof
-      companylicenceUrl: 'single' // URL for company license
-    },
-  order :{ 
-    'progress.confirmed.confirmedImages': 'multiple',
-    'progress.manufacturing.manufacturingImages': 'multiple',
-    'progress.qualityAssurance.qualityAssuranceImages': 'multiple',
-    'progress.outForDelivery.outForDeliveryImages': 'multiple'
-  },
-  coupon: {
-    couponImage: 'single' // Image URL or path for the coupon
-  },
-  jewelry: {
-    // Main product images
-    'images.oval': 'multiple',
-    'images.round': 'multiple', 
-    'images.pear': 'multiple',
-    'images.princess': 'multiple',
-    'images.emerald': 'multiple',
-    'images.asscher': 'multiple',
-    'images.marquise': 'multiple',
-    'images.radiant': 'multiple',
-    'images.cushion': 'multiple',
-    'images.heart': 'multiple',
-    // Variation images by metal and color
-    'variationImages': 'multiple',
-    // Lifestyle and detail images
-    'lifestyleImages': 'multiple',
-    'detailImages': 'multiple',
-    // Thumbnail for listings
-    'thumbnailImage': 'single'
-  }
-  },
-  // --- Mega Menu ---
-  megaMenu: {
-    megaMenuId: { type: String },
-    header: { type: String },
-    links: [{ name: String, url: String }]
-  },
-
-  // --- Ring Size ---
-  ringSize: {
-    ringSizeId: { type: String },
-    size: { type: String }
-  },
-
-  // --- Customers ---
-  customer: {
-    customerId: { type: String },
-    name: { type: String },
-    email: { type: String, unique: true },
-    phone: { type: String },
-    address: { type: String },
-    status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' }
-  },
-  //---newsletter
-  newsletter: {
-    newsletterId: { type: String },
-    email: { type: String, unique: true }
-  },
-  
-  //---contact us
-  // contactus: {
-  //   contactusId: { type: String },
-  //   name: { type: String },
-  //   email: { type: String },
-  //   phone: { type: String },
-  //   subject: { type: String },
-  //   message: { type: String },
-  //   createdOn: { type: Date, default: Date.now },
-  // },
-
-  // --- Marketing ---
-
-  promotionalImage: {
-    promotionalImageId: { type: String },
-    imageUrl: { type: String },
-    category: { type: String } // engagement rings, earrings, etc.
-  },
-
-  // --- Pricing & Discounts ---
-  flatDiscount: {
-    flatDiscountId: { type: String },
-    jewelryType: { type: String }, // e.g., Ring, Necklace, etc.
-    allowThisDiscount: { type: Boolean }, // Whether discount is allowed
-    siteWide: { type: Boolean }, // If the discount applies site-wide
-    product: { type: String }, // Product ID or name
-    options: [{ type: String }], // Selected options or variants
-    discountName: { type: String },
-    description: { type: String },
     discountType: {
       type: String,
       enum: ['Natural Discount', 'Lab Discount']
@@ -2610,7 +2365,129 @@ const schemas = {
   createdOn: { type: Date, default: Date.now },
   updatedOn: { type: Date },
   isDeleted: { type: Boolean, default: false }
- }
+ },
+
+  _imageFields: {
+    blog: {
+      bannerImage: 'single', // Indicates it's a single image field
+      thumbnailImage: 'single',
+      blogImage: 'single' // If you had a field like 'blogImage': 'single'
+    },
+    packaging: {
+      imageUrl: 'single'
+    },
+    introPopup: {
+      imageUrl: 'single'
+    },
+    banner: {
+      webMedia: 'single',
+      mobileMedia: 'single'
+    },
+    metalcolor: {
+      metalColorImage: 'single'
+    },
+    shape: {
+      shapeImgeurl: 'multiple', // URL to the image of the shape(both vector& Normal)
+      shapeWithColorurl: 'multiple', // URL for color& cut variations(g,h,i,j,k)
+      shapecuturl: 'multiple', //excelent,verygood etc
+      shapeMeasurementurl: 'multiple', // e.g front view ,side view
+        /// Image field
+      EX: 'single',
+      F: 'single',
+      G: 'single',
+      GD: 'single',
+      H: 'single',
+      HI: 'single',
+      I: 'single',
+      J: 'single',
+      K: 'single',
+      PVT: 'single',
+      VG: 'single',
+      image: 'single',
+      image2: 'single',
+      diamond_front_image : 'single',
+      diamond_side_image : 'single',
+
+    },
+    shapegemstoneLC: {
+      shapeImgeurl: 'single'
+    },
+    shapegemstoneDR: {
+      shapeImgeurl: 'single'
+    },
+    socialpost: {
+      video: 'single'
+    },
+    engagementsubtypelist: {
+      imageUrl: 'single' // Image URL or file path for Engagement Sub Type
+    },
+    weddingbandssubtypelist: {
+      imageUrl: 'single' // Image URL or file path for Wedding Bands Sub Type
+    },
+    earringssubtypelist: {
+      imageUrl: 'single' // Image URL or file path for Earrings Sub Type
+    },
+    braceletsubtypelist: {
+      imageUrl: 'single' // Image URL or file path for Bracelet Sub Type
+    },
+    pendentsubtypelist: {
+      imageUrl: 'single' // Image URL or file path for Pendant Sub Type
+    },
+    'highlight-engagement-products': {
+      desktopImage: 'single',
+      mobileImage: 'single'
+    },
+    'highlight-earrings-products': {
+      desktopImage: 'single',
+      mobileImage: 'single'
+    },
+    'highlight-pendant-products': {
+      desktopImage: 'single',
+      mobileImage: 'single'
+    },
+    'highlight-bracelet-products': {
+      desktopImage: 'single',
+      mobileImage: 'single'
+    },
+    'highlight-weddingbands-products': {
+      desktopImage: 'single',
+      mobileImage: 'single'
+    },
+    retailer : {
+       identityproofUrl: 'single', // URL for identity proof
+      companylicenceUrl: 'single' // URL for company license
+    },
+  order :{ 
+    'progress.confirmed.confirmedImages': 'multiple',
+    'progress.manufacturing.manufacturingImages': 'multiple',
+    'progress.qualityAssurance.qualityAssuranceImages': 'multiple',
+    'progress.outForDelivery.outForDeliveryImages': 'multiple'
+  },
+  coupon: {
+    couponImage: 'single' // Image URL or path for the coupon
+  },
+  jewelry: {
+    // Main product images
+    'images.oval': 'multiple',
+    'images.round': 'multiple', 
+    'images.pear': 'multiple',
+    'images.princess': 'multiple',
+    'images.emerald': 'multiple',
+    'images.asscher': 'multiple',
+    'images.marquise': 'multiple',
+    'images.radiant': 'multiple',
+    'images.cushion': 'multiple',
+    'images.heart': 'multiple',
+    // Variation images by metal and color
+    'variationImages': 'multiple',
+    // Lifestyle and detail images
+    'lifestyleImages': 'multiple',
+    'detailImages': 'multiple',
+    // Thumbnail for listings
+    'thumbnailImage': 'single'
+  }
+  },
+
 
 };
 
