@@ -41,6 +41,50 @@ const checkPaymentAdminPermission = async (req, res, next) => {
         userId: populatedUser._id,
         userEmail: populatedUser.email
       });
+
+// Public order tracking endpoint - returns concise tracking & payment info
+router.get("/track-order/:orderId", async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const order = await Order.findOne({ orderId })
+      .select('orderId status paymentStatus total progress invoicePath paymentDetails products createdOn updatedOn')
+      .populate('customer', 'firstName lastName email');
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+
+    const trackingId = order.progress?.outForDelivery?.trackingId || order.progress?.trackingId || null;
+    const trackingLink = order.progress?.outForDelivery?.trackingLink || null;
+
+    return res.json({
+      success: true,
+      tracking: {
+        orderId: order.orderId,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        total: order.total,
+        createdOn: order.createdOn,
+        updatedOn: order.updatedOn,
+        trackingId,
+        trackingLink,
+        progress: order.progress || {},
+        invoiceUrl: order.invoicePath || null,
+        productCount: order.products?.length || 0
+      }
+    });
+  } catch (error) {
+    console.error('Track order error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to fetch tracking info',
+      error: error.message
+    });
+  }
+});
     }
 
     const rolePermissions = populatedUser.role.permissions;
