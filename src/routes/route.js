@@ -6,7 +6,8 @@ const commonController = require('../controllers/commonController.js');
 const { checkIndex } = require('../middlewares/checkIndex.js');
 const { checkPermissionWithGroups } = require('../middlewares/groupPermissionMiddleware.js');
 const { isPublicResource } = require('../config/permissionGroups');
-const userController = require('../controllers/authController.js')
+const userController = require('../controllers/authController.js');
+const { convertResponse } = require('../middlewares/responseConversionMiddleware');
 
 // Configure multer for in-memory file storage
 const storage = multer.memoryStorage();
@@ -32,9 +33,9 @@ const publicOrAuthenticatedRead = async (req, res, next) => {
 router.use('/:indexName', checkIndex);
 
 // Access routes for finding data - allow public access for guest-accessible resources
-router.get('/:indexName/:id', publicOrAuthenticatedRead, commonController.findOne);
-router.post('/:indexName/search', publicOrAuthenticatedRead, commonController.find);
-router.get('/:indexName', publicOrAuthenticatedRead, commonController.find);
+router.get('/:indexName/:id', publicOrAuthenticatedRead, convertResponse, commonController.findOne);
+router.post('/:indexName/search', publicOrAuthenticatedRead, convertResponse, commonController.find);
+router.get('/:indexName', publicOrAuthenticatedRead, convertResponse, commonController.find);
 
 // Protected routes for creating and updating data
 // The 'upload.array('images', 10)' middleware will parse multiple files.

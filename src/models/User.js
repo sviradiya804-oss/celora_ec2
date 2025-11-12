@@ -53,6 +53,21 @@ const userSchema = new mongoose.Schema(
       country: { type: String, default: 'US' }
     },
 
+    // Currency Preferences
+    preferredCurrency: { 
+      type: String, 
+      default: 'USD',
+      uppercase: true
+    },
+    preferredCountry: { 
+      type: String,
+      default: 'United States'
+    },
+    exchangeRate: { 
+      type: mongoose.Schema.Types.ObjectId, 
+      ref: 'exchangerate' 
+    }, // Reference to user's preferred exchange rate
+
     // Reset password fields (moved inside schema definition)
     resetPasswordToken: { type: String },
     resetPasswordExpire: { type: Date },

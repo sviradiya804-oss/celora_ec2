@@ -38,6 +38,11 @@ const diamondRateRoute = require('./routes/diamondrateimportRoute');
 const rbacRoutes = require('./routes/rbacRoutes');
 const roleManagementRoutes = require('./routes/roleManagementRoutes');
 const userPermissionRoutes = require('./routes/userPermissionRoutes');
+const currencyRoutes = require('./routes/currencyRoutes');
+
+// Currency conversion middlewares
+const { resolveCurrency } = require('./middlewares/currencyMiddleware');
+const { convertResponse } = require('./middlewares/responseConversionMiddleware');
 
 const swaggerDocument = YAML.parse(fs.readFileSync(swaggerPath, 'utf8'));
 const client = require('prom-client');
@@ -94,6 +99,10 @@ const limiter = rateLimit({
   max: process.env.RATE_LIMIT_MAX || 100
 });
 app.use(limiter);
+
+// Apply currency resolution middleware globally to all /api routes
+// This extracts currency preferences from query/headers/user profile
+app.use('/api', resolveCurrency);
 // Middleware to increment counter
 app.use((req, res, next) => {
   res.on('finish', () => {
@@ -126,17 +135,18 @@ app.use('/api', verifyRoute);
 app.use("/", sitemapRoute);
 app.use('/', robotsRoute);
 app.use('/api/export',exportRoutes)
-app.use('/api/payments', paymentRoutes)
-app.use('/api/cart', cartRoutes)
-app.use('/api/orders', orderRoutes)
-app.use('/api/customer-order', customerOrderRoutes)
-app.use('/api/checkout-direct', checkoutDirectRoutes)
-app.use('/api/cart/checkout-with-payment', checkoutWithPaymentRoutes)
+app.use('/api/currency', currencyRoutes)
+app.use('/api/payments', convertResponse, paymentRoutes)
+app.use('/api/cart', convertResponse, cartRoutes)
+app.use('/api/orders', convertResponse, orderRoutes)
+app.use('/api/customer-order', convertResponse, customerOrderRoutes)
+app.use('/api/checkout-direct', convertResponse, checkoutDirectRoutes)
+app.use('/api/cart/checkout-with-payment', convertResponse, checkoutWithPaymentRoutes)
 app.use('/api/test-email', testEmailRoutes)
 app.use('/invoices', express.static(path.join(__dirname, 'uploads/invoices')));
-app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/dashboard", convertResponse, dashboardRoutes);
 app.use('/api', logRoutes);
-app.use('/api/wishlist', wishlistRoute);
+app.use('/api/wishlist', convertResponse, wishlistRoute);
 app.use('/api/diamondrate', diamondRateRoute);
 app.use('/api/v1/rbac', rbacRoutes);
 const vendorRoutes = require('./routes/vendor.routes');

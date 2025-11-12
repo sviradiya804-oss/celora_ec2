@@ -1179,6 +1179,10 @@ exports.find = async (req, res, next) => {
       .limit(parseInt(limit))
       .lean();
 
+    // Note: Currency conversion is now handled by responseConversionMiddleware
+    // The middleware will automatically convert all prices before sending response
+    // No need to do conversion here anymore
+
     const totalPages = Math.ceil(totalCount / parseInt(limit));
     const hasNextPage = parseInt(page) < totalPages;
     const hasPrevPage = parseInt(page) > 1;

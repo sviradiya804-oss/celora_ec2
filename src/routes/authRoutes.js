@@ -7,15 +7,22 @@ const {
   login,
   logout,
   forgetPassword,
-  resetPassword
+  resetPassword,
+  adminLogin,
+  updatePasswordByAdmin
 } = require('../controllers/authController');
 const { loginLimiter } = require('../utils/rateLimiter');
+const { protect: authenticate } = require('../middlewares/authMiddleware');
 
 router.post('/register', register);
 router.post('/login', loginLimiter, login);
 router.post('/logout', logout);
 router.post('/forget-password', forgetPassword);
 router.put('/reset-password/:token', resetPassword);
+
+// Admin routes
+router.post('/admin/login', loginLimiter, adminLogin);
+router.put('/admin/update-password/:userId', authenticate, updatePasswordByAdmin);
 
 // Google OAuth
 router.get('/google', (req, res, next) => {

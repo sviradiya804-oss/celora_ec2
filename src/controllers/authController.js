@@ -299,3 +299,146 @@ exports.softDeleteUserByAdmin = asyncHandler(async (req, res) => {
     message: 'User has been deactivated (soft deleted) successfully'
   });
 });
+
+/**
+ * @desc    Update user password by admin
+ * @route   PUT /api/auth/admin/update-password/:userId
+ * @access  Private/Admin
+ */
+exports.updatePasswordByAdmin = asyncHandler(async (req, res) => {
+  const { userId } = req.params;
+  const { password, sendEmail: shouldSendEmail } = req.body;
+
+  if (!password) {
+    res.status(400);
+    throw new Error('Password is required');
+  }
+
+  // Validate password strength
+  if (password.length < 6) {
+    res.status(400);
+    throw new Error('Password must be at least 6 characters long');
+  }
+
+  const user = await User.findById(userId);
+  if (!user) {
+    res.status(404);
+    throw new Error('User not found');
+  }
+
+  // Update password (will be auto-hashed by pre-save middleware)
+  user.password = password;
+  await user.save();
+
+  res.status(200).json({
+    success: true,
+    message: 'Password updated successfully',
+    userId: user._id,
+    email: user.email
+  });
+
+  // Optionally send email notification in background
+  if (shouldSendEmail) {
+    sendEmail(user.email, 'Password Updated', 'passwordUpdated', {
+      name: user.name,
+      password: password
+    }).catch((emailError) => {
+      console.error(`Failed to send password update email to ${user.email}:`, emailError);
+    });
+  }
+});
+
+/**
+ * @desc    Admin login with email and password
+ * @route   POST /api/auth/admin/login
+ * @access  Public
+ */
+exports.adminLogin = async (req, res, next) => {
+  const { email, password } = req.body;
+  
+  try {
+    // Find user and populate role information
+    const user = await User.findOne({ email })
+      .select('+password')
+      .populate('role');
+
+    if (!user || !(await user.matchPassword(password))) {
+      return next(new ApiError(401, 'Invalid email or password'));
+    }
+
+    // Check if user has admin role
+    const adminRoles = ['SUPERADMIN', 'ADMIN', 'GHB Admin'];
+    const isAdmin = user.role && (
+      adminRoles.includes(user.role.name) || 
+      adminRoles.some(adminRole => user.role.name.toLowerCase().includes(adminRole.toLowerCase()))
+    );
+
+    if (!isAdmin) {
+      return next(new ApiError(403, 'Access denied. Admin privileges required.'));
+    }
+
+    // Calculate effective permissions
+    const rolePermissions = user.role?.permissions || [];
+    const individualPermissions = user.permissions || [];
+    
+    const permissionMap = new Map();
+    
+    rolePermissions.forEach(perm => {
+      permissionMap.set(perm.resource, {
+        resource: perm.resource,
+        actions: [...perm.actions],
+        _id: perm._id,
+        source: 'role'
+      });
+    });
+    
+    individualPermissions.forEach(perm => {
+      if (permissionMap.has(perm.resource)) {
+        const existing = permissionMap.get(perm.resource);
+        const combinedActions = [...new Set([...existing.actions, ...perm.actions])];
+        permissionMap.set(perm.resource, {
+          resource: perm.resource,
+          actions: combinedActions,
+          _id: perm._id,
+          source: 'combined'
+        });
+      } else {
+        permissionMap.set(perm.resource, {
+          resource: perm.resource,
+          actions: [...perm.actions],
+          _id: perm._id,
+          source: 'individual'
+        });
+      }
+    });
+    
+    const effectivePermissions = Array.from(permissionMap.values());
+    
+    const userForToken = {
+      ...user.toObject(),
+      permissions: effectivePermissions,
+      permissionsSource: individualPermissions.length > 0 ? 'combined' : 'role'
+    };
+
+    const token = generateToken(userForToken);
+
+    const userResponse = user.toObject();
+    delete userResponse.password;
+
+    res.status(200).json({ 
+      success: true,
+      message: 'Admin login successful',
+      data: {
+        user: userResponse, 
+        token,
+        permissions: user.permissions || [],
+        effectivePermissions: effectivePermissions,
+        permissionsSource: userForToken.permissionsSource,
+        isAdmin: true
+      }
+    });
+  } catch (err) {
+    console.error('Admin Login Error:', err);
+    next(new ApiError(500, err.message));
+  }
+};
