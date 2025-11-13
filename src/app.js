@@ -29,6 +29,8 @@ const paymentRoutes = require('./routes/payment')
 const cartRoutes = require('./routes/cart');
 const orderRoutes = require('./routes/order');
 const customerOrderRoutes = require('./routes/customerOrder');
+const customerOrderAPI = require('./routes/customerOrderAPI');
+const publicOrderTracking = require('./routes/publicOrderTracking');
 const checkoutDirectRoutes = require('./routes/checkout-direct');
 const checkoutWithPaymentRoutes = require('./routes/checkout-with-payment');
 const dashboardRoutes = require("./routes/dashboard");
@@ -136,10 +138,12 @@ app.use("/", sitemapRoute);
 app.use('/', robotsRoute);
 app.use('/api/export',exportRoutes)
 app.use('/api/currency', currencyRoutes)
+app.use('/api/public', publicOrderTracking)
 app.use('/api/payments', convertResponse, paymentRoutes)
 app.use('/api/cart', convertResponse, cartRoutes)
 app.use('/api/orders', convertResponse, orderRoutes)
 app.use('/api/customer-order', convertResponse, customerOrderRoutes)
+app.use('/api/customer/orders', convertResponse, customerOrderAPI)
 app.use('/api/checkout-direct', convertResponse, checkoutDirectRoutes)
 app.use('/api/cart/checkout-with-payment', convertResponse, checkoutWithPaymentRoutes)
 app.use('/api/test-email', testEmailRoutes)
