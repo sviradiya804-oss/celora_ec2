@@ -1756,6 +1756,7 @@ const schemas = {
 
   //--- Intro Line ---//
   intro_line: {
+    intro_lineId:{type: String},
     Headerintroline: { type: String, required: true }, // Header text for the intro line
     headerurl: { type: String, required: true } // URL for the header link
   },
@@ -1768,7 +1769,7 @@ const schemas = {
   // },
   // --- CMS Pages ---
   aboutUs: {
-    aboutUdId: { type: String },
+    aboutUsId: { type: String },
     title: { type: String },
     content: { type: String },
     lastUpdated: { type: Date, default: Date.now }
