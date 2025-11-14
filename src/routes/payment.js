@@ -621,10 +621,26 @@ async function handleCheckoutSessionCompleted(session) {
     }
 
     // Clear the cart after successful payment
-    await Cart.findOneAndUpdate(
-      { _id: session.metadata.cartId },
-      { isCheckedOut: true, updatedOn: new Date() }
-    );
+    try {
+      const cartId = session.metadata.cartId;
+      if (cartId) {
+        // Option 1: Mark cart as checked out (keeps history)
+        await Cart.findOneAndUpdate(
+          { _id: cartId },
+          { 
+            isCheckedOut: true, 
+            items: [], // Clear all items from cart
+            updatedOn: new Date(),
+            $unset: { pendingCheckoutSessionId: 1 } // Remove pending session
+          }
+        );
+        
+        console.log(`✅ Cart cleared successfully for order ${order.orderId}`);
+      }
+    } catch (cartError) {
+      console.error("Failed to clear cart after successful payment:", cartError);
+      // Don't throw - order is already confirmed, cart clearing is not critical
+    }
 
   } catch (error) {
     console.error("Error in handleCheckoutSessionCompleted:", error);
@@ -771,6 +787,24 @@ async function handlePaymentFailed(paymentIntent) {
       order.updatedOn = new Date();
       await order.save();
 
+      // Preserve cart for retry - clear pending session but keep items
+      try {
+        const cartId = order.cartId;
+        if (cartId) {
+          await Cart.updateOne(
+            { _id: cartId },
+            { 
+              $unset: { pendingCheckoutSessionId: 1 },
+              updatedOn: new Date()
+              // Keep items intact so user can retry
+            }
+          );
+          console.log(`✅ Cart preserved for retry after payment failure - Order ${order.orderId}`);
+        }
+      } catch (cartError) {
+        console.error("Failed to update cart after payment failure:", cartError);
+      }
+
       // Get customer details for email notification
       const customer = await User.findById(order.customer);
       if (customer && customer.email) {
@@ -782,7 +816,8 @@ async function handlePaymentFailed(paymentIntent) {
             customerName: customer.firstName || customer.name || 'Valued Customer',
             orderId: order.orderId,
             failureReason: paymentIntent.last_payment_error?.message || "Your payment could not be processed",
-            retryUrl: `${process.env.CLIENT_URL}/retry-payment/${order.orderId}`
+            retryUrl: `${process.env.CLIENT_URL}/retry-payment/${order.orderId}`,
+            cartUrl: `${process.env.CLIENT_URL}/cart`
           }
         );
       }
@@ -967,16 +1002,18 @@ router.get("/failed/:sessionId?", async (req, res) => {
       await order.save();
 
       // Clear the pending checkout session from cart so user can retry
+      // DO NOT clear cart items - user should be able to retry with same cart
       const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
       await Cart.updateOne(
         { pendingCheckoutSessionId: sessionId },
         { 
           $unset: { pendingCheckoutSessionId: 1 },
           updatedOn: new Date()
+          // Note: We keep cart items intact so user can retry checkout
         }
       );
       
-      console.log(`Cart cleared from pending checkout for failed payment session: ${sessionId}`);
+      console.log(`✅ Cart preserved for retry - cleared pending checkout for failed session: ${sessionId}`);
     }
 
     res.json({
