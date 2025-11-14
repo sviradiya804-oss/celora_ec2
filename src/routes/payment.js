@@ -255,6 +255,18 @@ router.post("/webhook", async (req, res) => {
   const sig = req.headers["stripe-signature"];
   const endpointSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
+  // Check if webhook secret is configured
+  if (!endpointSecret) {
+    console.error("❌ STRIPE_WEBHOOK_SECRET is not set in environment variables!");
+    console.error("   Please add STRIPE_WEBHOOK_SECRET to your .env file");
+    console.error("   Current env check:", {
+      hasStripeKey: !!process.env.STRIPE_SECRET_KEY,
+      hasWebhookSecret: !!process.env.STRIPE_WEBHOOK_SECRET,
+      nodeEnv: process.env.NODE_ENV
+    });
+    return res.status(500).send("Webhook Error: STRIPE_WEBHOOK_SECRET not configured");
+  }
+
   let event;
   let rawBody = req.body;
   
