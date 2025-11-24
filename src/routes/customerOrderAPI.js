@@ -271,11 +271,21 @@ router.get('/:orderId', protect, async (req, res) => {
     const { orderId } = req.params;
     const userId = req.user._id;
 
+    // Build query
+    const query = { orderId };
+    
+    // Check for SUPERADMIN role (case-insensitive)
+    const roleName = req.user.role && req.user.role.name ? req.user.role.name : '';
+    const isSuperAdmin = roleName.toUpperCase() === 'SUPERADMIN';
+    
+    if (!isSuperAdmin) {
+      query.customer = userId;
+    }
+
+    console.log(`[OrderAPI] Fetching order ${orderId} for user ${userId} (Role: ${roleName}, IsSuperAdmin: ${isSuperAdmin})`);
+
     // Find order and verify ownership
-    const order = await Order.findOne({ 
-      orderId,
-      customer: userId 
-    })
+    const order = await Order.findOne(query)
     .populate('products.productId')
     .select('-__v -updatedBy')
     .lean();
@@ -461,10 +471,16 @@ router.get('/:orderId/tracking', protect, async (req, res) => {
     const { orderId } = req.params;
     const userId = req.user._id;
 
-    const order = await Order.findOne({ 
-      orderId,
-      customer: userId 
-    })
+    const query = { orderId };
+    
+    const roleName = req.user.role && req.user.role.name ? req.user.role.name : '';
+    const isSuperAdmin = roleName.toUpperCase() === 'SUPERADMIN';
+
+    if (!isSuperAdmin) {
+      query.customer = userId;
+    }
+
+    const order = await Order.findOne(query)
     .select('orderId status progress shippingAddress estimatedDeliveryDate')
     .lean();
 
@@ -529,10 +545,16 @@ router.get('/:orderId/invoice', protect, async (req, res) => {
     const { orderId } = req.params;
     const userId = req.user._id;
 
-    const order = await Order.findOne({ 
-      orderId,
-      customer: userId 
-    })
+    const query = { orderId };
+    
+    const roleName = req.user.role && req.user.role.name ? req.user.role.name : '';
+    const isSuperAdmin = roleName.toUpperCase() === 'SUPERADMIN';
+
+    if (!isSuperAdmin) {
+      query.customer = userId;
+    }
+
+    const order = await Order.findOne(query)
     .select('orderId invoicePath paymentStatus')
     .lean();
 
