@@ -72,7 +72,7 @@ const schemas = {
     },
     products: [
       {
-        productId: { type: mongoose.Schema.Types.ObjectId, ref: 'inventory' },
+        productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
         quantity: { type: Number, required: true },
         type: {
           type: String,
@@ -230,7 +230,7 @@ const schemas = {
       // Payment method information
       paymentMethod: { type: String }, // 'card', 'affirm', 'bank_transfer', etc.
       paymentMethodDetails: { type: mongoose.Schema.Types.Mixed }, // Detailed payment method info from Stripe
-      
+
       // Card details (only last 4 and brand, NEVER store full card number)
       cardLast4: { type: String },
       cardBrand: { type: String }, // 'visa', 'mastercard', 'amex', etc.
@@ -547,7 +547,7 @@ const schemas = {
   //diamondrates
   diamondrate: {
     //  diamondrateId: { type: String, unique: true }, // Fixed: use diamondRateId and make it unique
-    Shapename: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' }, // e.g., 'Premium Diamonds', 'Value Diamonds'
+    Shapename: { type: mongoose.Schema.Types.ObjectId, ref: 'Shape' }, // e.g., 'Premium Diamonds', 'Value Diamonds'
     diamondType: {
       type: String,
       enum: ['Natural', 'Labgrown', 'NaturalGemStone', 'LabGrownGemStone'],
@@ -873,12 +873,12 @@ const schemas = {
     // Relationships and Occasions
     relationship: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Relation' }],
     relationshipNames: [{
-    type: String
-  }],
+      type: String
+    }],
     occasion: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Occasion' }],
-  occasionNames: [{
-    type: String
-  }],
+    occasionNames: [{
+      type: String
+    }],
 
     // Diamond Type Configuration
     diamondType: {
@@ -1104,21 +1104,21 @@ const schemas = {
         caratWeight: { type: Number },
         costNatural: { type: Number },
         costLab: { type: Number },
-           
+
         metalPricing: [{
           metal: { type: String },          // e.g., "14K", "18K", "Platinum"
           priceNatural: { type: Number },   // Final price for natural diamond
           priceLab: { type: Number }        // Final price for lab diamond
         }]
       }],
-    
+
     },
 
     // Pricing Structure
     pricing: {
       // Currency and exchange rate reference
       baseCurrency: { type: String, default: 'USD' }, // Base currency
-      exchangeRate: { type: mongoose.Schema.Types.ObjectId, ref: 'exchangerate' }, // Reference to exchange rate schema
+      exchangeRate: { type: mongoose.Schema.Types.ObjectId, ref: 'Exchangerate' }, // Reference to exchange rate schema
 
       // Variations Array
       variations: [{
@@ -1283,7 +1283,7 @@ const schemas = {
 
     // Business Relations
     vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
-    retailer: { type: mongoose.Schema.Types.ObjectId, ref: 'retailer' },
+    retailer: { type: mongoose.Schema.Types.ObjectId, ref: 'Retailer' },
 
     // Featured and Highlights
     isFeatured: { type: Boolean, default: false },
@@ -1440,7 +1440,7 @@ const schemas = {
   // Vendor Diamond Schema
   vendorDiamond: {
     vendorDiamondId: { type: String, unique: true },
-    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor', required: true },
+    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', required: true },
 
     // Diamond details (similar to existing diamond schema)
     diamondId: { type: String, unique: true, required: true },
@@ -1505,8 +1505,8 @@ const schemas = {
     rejectionReason: { type: String },
     diamondType: { type: String },
     // Timestamps
-    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor' },
-    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'vendor' },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
     isDeleted: { type: Boolean, default: false },
     createdOn: { type: Date, default: Date.now },
     updatedOn: { type: Date, default: Date.now }
@@ -1518,8 +1518,8 @@ const schemas = {
     name: { type: String, required: true }, // Name of the product
     description: { type: String }, // Description of the product
     price: { type: Number, required: true }, // Price of the product
-    category: { type: mongoose.Schema.Types.ObjectId, ref: 'productCategory' }, // Reference to the product category
-    subCategory: { type: mongoose.Schema.Types.ObjectId, ref: 'productSubCategory' }, // Reference to the product sub-category
+    category: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductCategory' }, // Reference to the product category
+    subCategory: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductSubCategory' }, // Reference to the product sub-category
     images: [{ type: String }], // Array of image URLs for the product
     createdOn: { type: Date, default: Date.now }, // Timestamp of creation
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -1641,7 +1641,7 @@ const schemas = {
     identityproofUrl: { type: String }, // URL for identity proof
     companylicenceUrl: { type: String }, // URL for company license
     status: { type: String, enum: ['Pending', 'Allowed', 'Denied'], default: 'Pending' },
-    selectedCoupon: { type: mongoose.Schema.Types.ObjectId, ref: 'coupon' }, // Optional
+    selectedCoupon: { type: mongoose.Schema.Types.ObjectId, ref: 'Coupon' }, // Optional
     couponDetails: {
       couponCode: { type: String },
       discountType: { type: String, enum: ['Percentage', 'Flat'] },
@@ -1756,7 +1756,7 @@ const schemas = {
 
   //--- Intro Line ---//
   intro_line: {
-    intro_lineId:{type: String},
+    intro_lineId: { type: String },
     Headerintroline: { type: String, required: true }, // Header text for the intro line
     headerurl: { type: String, required: true } // URL for the header link
   },
@@ -2399,19 +2399,19 @@ const schemas = {
               position: { type: String }
             }
           },
-        customizations: {
-          metalType: { type: String },
-          gemstoneUpgrade: { type: Boolean }
-        }
-      },
-      // Engraving options (only 2 fields as per requirements)
-      engravingOptions: {
-        engravingText: { type: String },
-        font: { type: String }
-      },
-      priceAtTime: { type: Number } // Lock-in price (historical)
-    }
-  ],    coupon: {
+          customizations: {
+            metalType: { type: String },
+            gemstoneUpgrade: { type: Boolean }
+          }
+        },
+        // Engraving options (only 2 fields as per requirements)
+        engravingOptions: {
+          engravingText: { type: String },
+          font: { type: String }
+        },
+        priceAtTime: { type: Number } // Lock-in price (historical)
+      }
+    ], coupon: {
       code: { type: String },
       discount: { type: Number, default: 0 }
     },
