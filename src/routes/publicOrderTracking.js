@@ -50,7 +50,7 @@ function formatCurrency(amount, currency = 'USD') {
  */
 function formatProgress(progress) {
   if (!progress) return [];
-  
+
   const progressSteps = [];
   const stepConfigs = [
     {
@@ -106,9 +106,12 @@ function formatProgress(progress) {
 
       // Add tracking info for delivery
       if (config.key === 'outForDelivery') {
-        step.trackingId = progress[config.key].trackingId;
-        step.trackingLink = progress[config.key].trackingLink;
-        step.carrier = progress[config.key].carrier || 'Standard Delivery';
+        step.tracking = {
+          trackingNumber: progress[config.key].trackingId,
+          trackingUrl: progress[config.key].trackingLink,
+          carrier: progress[config.key].carrier || 'Standard Delivery',
+          isShipped: true
+        };
       }
 
       progressSteps.push(step);
@@ -174,9 +177,9 @@ async function enrichProductData(product, index) {
 router.post('/track-order', async (req, res) => {
   try {
     const { orderId, email } = req.body;
-    
+
     if (!orderId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
         error: 'Order ID is required',
         message: 'Please provide your order ID'
@@ -184,7 +187,7 @@ router.post('/track-order', async (req, res) => {
     }
 
     if (!email) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
         error: 'Email is required',
         message: 'Please provide the email address used for this order'
@@ -196,9 +199,9 @@ router.post('/track-order', async (req, res) => {
       .populate('customer', 'email firstName lastName name')
       .populate('products.productId')
       .lean();
-    
+
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
         error: 'Order not found',
         message: 'No order found with this Order ID. Please check and try again.'
@@ -207,9 +210,9 @@ router.post('/track-order', async (req, res) => {
 
     // Verify email matches (case-insensitive)
     const orderEmail = order.customer?.email || order.customerData?.email;
-    
+
     if (!orderEmail || orderEmail.toLowerCase() !== email.toLowerCase()) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         success: false,
         error: 'Email verification failed',
         message: 'The email address does not match our records for this order.'
@@ -224,38 +227,38 @@ router.post('/track-order', async (req, res) => {
     // Format progress
     const progressSteps = formatProgress(order.progress);
     const currentStep = progressSteps.length > 0 ? progressSteps[progressSteps.length - 1] : null;
-    
+
     // Determine next step
     let nextStep = null;
     if (!order.progress?.confirmed) {
-      nextStep = { 
-        step: 'confirmed', 
-        title: 'Order Confirmation', 
-        description: 'Waiting for payment confirmation' 
+      nextStep = {
+        step: 'confirmed',
+        title: 'Order Confirmation',
+        description: 'Waiting for payment confirmation'
       };
     } else if (!order.progress?.manufacturing) {
-      nextStep = { 
-        step: 'manufacturing', 
-        title: 'Manufacturing', 
-        description: 'Your jewelry will begin production soon' 
+      nextStep = {
+        step: 'manufacturing',
+        title: 'Manufacturing',
+        description: 'Your jewelry will begin production soon'
       };
     } else if (!order.progress?.qualityAssurance) {
-      nextStep = { 
-        step: 'qualityAssurance', 
-        title: 'Quality Assurance', 
-        description: 'Final inspection and polishing' 
+      nextStep = {
+        step: 'qualityAssurance',
+        title: 'Quality Assurance',
+        description: 'Final inspection and polishing'
       };
     } else if (!order.progress?.outForDelivery) {
-      nextStep = { 
-        step: 'outForDelivery', 
-        title: 'Shipping', 
-        description: 'Preparing for shipment' 
+      nextStep = {
+        step: 'outForDelivery',
+        title: 'Shipping',
+        description: 'Preparing for shipment'
       };
     } else if (!order.progress?.delivered) {
-      nextStep = { 
-        step: 'delivered', 
-        title: 'Delivery', 
-        description: 'On the way to you' 
+      nextStep = {
+        step: 'delivered',
+        title: 'Delivery',
+        description: 'On the way to you'
       };
     }
 
@@ -293,50 +296,54 @@ router.post('/track-order', async (req, res) => {
         hour: '2-digit',
         minute: '2-digit'
       }),
-      
+
       // Customer info (limited)
       customerName: order.customer?.firstName || order.customer?.name || order.customerData?.name || 'Valued Customer',
-      
+
       // Products
       products: enrichedProducts,
       productCount: enrichedProducts.length,
-      
+
       // Pricing
       total: order.total,
       formattedTotal: formatCurrency(order.total, order.currency),
       currency: order.currency || 'USD',
-      
+
       // Progress tracking
       progress: progressSteps,
       currentStep: currentStep,
       nextStep: nextStep,
       progressPercentage: (progressSteps.length / 5) * 100,
       isDelivered: !!order.progress?.delivered,
-      
+
       // Tracking information
-      tracking: order.progress?.outForDelivery ? {
-        hasTracking: true,
-        trackingId: order.progress.outForDelivery.trackingId,
-        trackingLink: order.progress.outForDelivery.trackingLink,
-        carrier: order.progress.outForDelivery.carrier || 'Standard Delivery',
-        shippedDate: new Date(order.progress.outForDelivery.date).toLocaleDateString('en-US', {
-          year: 'numeric',
-          month: 'long',
-          day: 'numeric'
-        }),
-        estimatedDelivery: estimatedDelivery
-      } : {
-        hasTracking: false,
-        message: 'Tracking information will be available once your order is shipped'
+      // Tracking information
+      tracking: {
+        isActive: !!order.progress?.outForDelivery,
+        status: order.progress?.outForDelivery ? 'Shipped' : 'Processing',
+        details: order.progress?.outForDelivery ? {
+          trackingNumber: order.progress.outForDelivery.trackingId || null,
+          trackingUrl: order.progress.outForDelivery.trackingLink || null,
+          carrier: order.progress.outForDelivery.carrier || 'Standard Delivery',
+          shippedDate: new Date(order.progress.outForDelivery.date).toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric'
+          }),
+          estimatedDelivery: estimatedDelivery
+        } : null,
+        message: order.progress?.outForDelivery
+          ? 'Your order is on its way'
+          : 'Tracking information will be available once your order is shipped'
       },
-      
+
       // Shipping address (limited - just city/state for privacy)
       shippingLocation: order.shippingAddress ? {
         city: order.shippingAddress.city,
         state: order.shippingAddress.state,
         country: order.shippingAddress.country
       } : null,
-      
+
       // Support info
       supportEmail: 'support@celorajewelry.com',
       supportMessage: 'For any questions about your order, please contact our support team.'
@@ -349,7 +356,7 @@ router.post('/track-order', async (req, res) => {
 
   } catch (error) {
     console.error('Public order tracking error:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to track order',
       message: 'An error occurred while tracking your order. Please try again later.'
@@ -365,13 +372,13 @@ router.post('/track-order', async (req, res) => {
 router.get('/track-order/:orderId', async (req, res) => {
   try {
     const { orderId } = req.params;
-    
+
     const order = await Order.findOne({ orderId })
       .select('orderId status paymentStatus progress updatedOn total currency')
       .lean();
-    
+
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
         error: 'Order not found',
         message: 'No order found with this Order ID'
@@ -381,7 +388,7 @@ router.get('/track-order/:orderId', async (req, res) => {
     // Calculate progress
     let completedSteps = 0;
     const totalSteps = 5;
-    
+
     if (order.progress?.confirmed) completedSteps++;
     if (order.progress?.manufacturing) completedSteps++;
     if (order.progress?.qualityAssurance) completedSteps++;
@@ -436,7 +443,7 @@ router.get('/track-order/:orderId', async (req, res) => {
 
   } catch (error) {
     console.error('Quick status error:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to get order status'
     });

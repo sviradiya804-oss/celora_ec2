@@ -1893,10 +1893,14 @@ const schemas = {
     },
     AccountUrl: { type: String, required: true }, // URL to the video
     productUrl: { type: String },
-    selectedProducts: {
-      type: [mongoose.Schema.Types.ObjectId],
-      ref: 'Product'
-    },
+
+    // Array of product ObjectIds
+    selectedProducts: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'jewelry'
+      }
+    ],
     isDeleted: { type: Boolean, default: false }
   },
 

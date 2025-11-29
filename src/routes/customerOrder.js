@@ -23,7 +23,7 @@ router.get("/track-order/:orderId?", (req, res) => {
 router.get("/status/:orderId", async (req, res) => {
   try {
     const { orderId } = req.params;
-    
+
     // Helper to normalize images stored in multiple shapes
     function normalizeImagesField(imgs) {
       if (!imgs) return [];
@@ -45,20 +45,20 @@ router.get("/status/:orderId", async (req, res) => {
       .populate('products.productId')
       .populate('customer', 'firstName lastName email')
       .select('-__v -updatedBy'); // Exclude internal fields
-    
+
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: "Order not found" 
+        error: "Order not found"
       });
     }
 
     // Format progress data for frontend display
     const formatProgress = (progress) => {
       if (!progress) return [];
-      
+
       const progressSteps = [];
-      
+
       if (progress.confirmed) {
         progressSteps.push({
           step: 'confirmed',
@@ -69,7 +69,7 @@ router.get("/status/:orderId", async (req, res) => {
           icon: '✅'
         });
       }
-      
+
       if (progress.manufacturing) {
         progressSteps.push({
           step: 'manufacturing',
@@ -81,7 +81,7 @@ router.get("/status/:orderId", async (req, res) => {
           images: progress.manufacturing.manufacturingImages || []
         });
       }
-      
+
       if (progress.qualityAssurance) {
         progressSteps.push({
           step: 'qualityAssurance',
@@ -93,7 +93,7 @@ router.get("/status/:orderId", async (req, res) => {
           images: progress.qualityAssurance.qualityAssuranceImages || []
         });
       }
-      
+
       if (progress.outForDelivery) {
         progressSteps.push({
           step: 'outForDelivery',
@@ -102,12 +102,15 @@ router.get("/status/:orderId", async (req, res) => {
           date: progress.outForDelivery.date,
           description: 'Your order is on its way to you',
           icon: '🚚',
-          trackingId: progress.outForDelivery.trackingId,
-          trackingLink: progress.outForDelivery.trackingLink,
+          tracking: {
+            trackingNumber: progress.outForDelivery.trackingId || null,
+            trackingUrl: progress.outForDelivery.trackingLink || null,
+            carrier: progress.outForDelivery.carrier || 'Standard Delivery'
+          },
           images: progress.outForDelivery.outForDeliveryImages || []
         });
       }
-      
+
       if (progress.delivered) {
         progressSteps.push({
           step: 'delivered',
@@ -118,7 +121,7 @@ router.get("/status/:orderId", async (req, res) => {
           icon: '📦'
         });
       }
-      
+
       return progressSteps;
     };
 
@@ -163,7 +166,7 @@ router.get("/status/:orderId", async (req, res) => {
     // Determine current step and next expected step
     const progressSteps = formatProgress(order.progress);
     const currentStep = progressSteps.length > 0 ? progressSteps[progressSteps.length - 1] : null;
-    
+
     let nextStep = null;
     if (!order.progress?.confirmed) {
       nextStep = { step: 'confirmed', title: 'Order Confirmation', description: 'Waiting for payment confirmation' };
@@ -192,32 +195,33 @@ router.get("/status/:orderId", async (req, res) => {
         createdOn: order.createdOn,
         updatedOn: order.updatedOn,
         orderDate: new Date(order.createdOn).toLocaleDateString(),
-        
+
         // Customer information (limited)
         customer: {
           name: order.customer?.firstName || order.customer?.name || 'Valued Customer',
           email: order.customer?.email
         },
-        
+
         // Products information
         products: formattedProducts,
         hasProducts: formattedProducts.length > 0,
         productCount: formattedProducts.length,
         hasMultipleProducts: formattedProducts.length > 1,
-        
+
         // Progress tracking
         progress: progressSteps,
         currentStep: currentStep,
         nextStep: nextStep,
         progressPercentage: progressSteps.length * 20, // 5 steps = 100%
-        
+
         // Tracking information
         trackingInfo: order.progress?.outForDelivery ? {
-          trackingId: order.progress.outForDelivery.trackingId,
-          trackingLink: order.progress.outForDelivery.trackingLink,
-          carrier: order.progress.outForDelivery.carrier || 'Standard Delivery'
+          trackingNumber: order.progress.outForDelivery.trackingId || null,
+          trackingUrl: order.progress.outForDelivery.trackingLink || null,
+          carrier: order.progress.outForDelivery.carrier || 'Standard Delivery',
+          shippedDate: order.progress.outForDelivery.date
         } : null,
-        
+
         // Payment details (limited)
         paymentDetails: order.paymentDetails ? {
           paymentMethod: order.paymentDetails.paymentMethod || 'card',
@@ -231,7 +235,7 @@ router.get("/status/:orderId", async (req, res) => {
 
   } catch (error) {
     console.error("Get order status error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: "Failed to retrieve order status",
       message: "Please try again later or contact support"
@@ -243,30 +247,30 @@ router.get("/status/:orderId", async (req, res) => {
 router.post("/lookup", async (req, res) => {
   try {
     const { orderId, email } = req.body;
-    
+
     if (!orderId || !email) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Order ID and email are required" 
+        error: "Order ID and email are required"
       });
     }
 
     // Find order by orderId and customer email
     const order = await Order.findOne({ orderId })
       .populate('customer', 'firstName lastName email');
-    
+
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: "Order not found" 
+        error: "Order not found"
       });
     }
 
     // Verify email matches
     if (order.customer?.email?.toLowerCase() !== email.toLowerCase()) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         success: false,
-        error: "Email does not match order records" 
+        error: "Email does not match order records"
       });
     }
 
@@ -275,7 +279,7 @@ router.post("/lookup", async (req, res) => {
 
   } catch (error) {
     console.error("Order lookup error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: "Failed to lookup order",
       message: "Please try again later"
@@ -287,22 +291,22 @@ router.post("/lookup", async (req, res) => {
 router.get("/quick-status/:orderId", async (req, res) => {
   try {
     const { orderId } = req.params;
-    
+
     const order = await Order.findOne({ orderId })
       .select('orderId status paymentStatus progress updatedOn total')
       .lean();
-    
+
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: "Order not found" 
+        error: "Order not found"
       });
     }
 
     // Simple progress calculation
     let completedSteps = 0;
     const totalSteps = 5;
-    
+
     if (order.progress?.confirmed) completedSteps++;
     if (order.progress?.manufacturing) completedSteps++;
     if (order.progress?.qualityAssurance) completedSteps++;
@@ -318,16 +322,16 @@ router.get("/quick-status/:orderId", async (req, res) => {
       lastUpdated: order.updatedOn,
       formattedTotal: '$' + order.total.toFixed(2),
       isDelivered: !!order.progress?.delivered,
-      estimatedDelivery: order.progress?.outForDelivery ? 
+      estimatedDelivery: order.progress?.outForDelivery ?
         new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString() : // 3 days from now
         new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toLocaleDateString()   // 7 days from now
     });
 
   } catch (error) {
     console.error("Quick status error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
-      error: "Failed to get order status" 
+      error: "Failed to get order status"
     });
   }
 });
