@@ -21,7 +21,7 @@ jobs:
       - name: Set up Node.js version
         uses: actions/setup-node@v3
         with:
-          node-version: '22.x'
+          node-version: '20.x'
 
       - name: npm install, build, and test
         run: |
@@ -29,11 +29,14 @@ jobs:
           npm run build --if-present
           npm run test --if-present
 
+      - name: Zip artifact for deployment
+        run: zip -r release.zip . -x "node_modules/*" ".git/*" ".github/*"
+
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
-          path: .
+          path: release.zip
 
   deploy:
     runs-on: ubuntu-latest
@@ -55,11 +58,18 @@ jobs:
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_450E878B9BED40E5B4D3B5CDC75292B7 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_E7A6B85B003041ADB5548841447039B2 }}
 
+      - name: Enable Build During Deployment
+        uses: azure/CLI@v1
+        with:
+          inlineScript: |
+            RESOURCE_GROUP=$(az webapp list --query "[?name=='celoraApi'].resourceGroup" -o tsv)
+            az webapp config appsettings set --name celoraApi --resource-group $RESOURCE_GROUP --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true
+            az webapp config set --name celoraApi --resource-group $RESOURCE_GROUP --startup-file "node src/server.js"
+
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
         uses: azure/webapps-deploy@v3
         with:
           app-name: 'celoraApi'
           slot-name: 'Production'
-          package: .
-          
+          package: release.zip

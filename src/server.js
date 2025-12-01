@@ -1,3 +1,4 @@
+console.log('[TRACE] Starting server.js...');
 require('dotenv').config();
 const app = require('./app');
 const connectDB = require('./config/database');
@@ -6,7 +7,7 @@ const connectDB = require('./config/database');
 connectDB(3, 3000) // 3 retries, starting delay of 3 seconds
   .then(() => {
     console.log('[TRACE] Database connected successfully');
-    
+
     // Start the server
     const PORT = process.env.PORT || 5001;
     const server = app.listen(PORT, () => {

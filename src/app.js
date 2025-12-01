@@ -1,6 +1,6 @@
 require('dotenv').config();
 require("./cron/exchangeRateCron");
-const { startAbandonedCartCleanup } = require("./cron/abandonedCartCleanup");
+
 const express = require('express');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
@@ -129,14 +129,14 @@ app.use(
 // Routes
 app.use('/api/v1/auth', authRoutes);
 
-app.get('/api/status',protect, (req, res) => {
+app.get('/api/status', protect, (req, res) => {
   res.json({ status: 'API is up and running' });
 });
 app.use('/', healthRouter);
 app.use('/api', verifyRoute);
 app.use("/", sitemapRoute);
 app.use('/', robotsRoute);
-app.use('/api/export',exportRoutes)
+app.use('/api/export', exportRoutes)
 app.use('/api/currency', currencyRoutes)
 app.use('/api/public', publicOrderTracking)
 app.use('/api/payments', convertResponse, paymentRoutes)
