@@ -1912,6 +1912,7 @@ const schemas = {
   virtualappointment: {
     //something about you
     virtualappointmentId: { type: String },
+    appointmentId: { type: String, unique: true }, // Custom human-readable ID
     first_name: { type: String, required: true },
     last_name: { type: String, required: true },
     email: { type: String, required: true },
@@ -1921,6 +1922,8 @@ const schemas = {
     state: { type: String, required: true },
     city: { type: String, required: true },
     message: { type: String, required: true },
+    timezone: { type: String },
+    scheduleTime: { type: String },
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     updatedOn: { type: Date },
@@ -2094,7 +2097,7 @@ const schemas = {
       required: function () {
         return this.enableTimer;
       },
-      prefixText:{ type: String }
+      prefixText: { type: String }
     },
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
