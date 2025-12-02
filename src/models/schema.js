@@ -1921,7 +1921,7 @@ const schemas = {
     country: { type: String, required: true },
     state: { type: String, required: true },
     city: { type: String, required: true },
-    message: { type: String, required: true },
+    message: { type: String },
     timezone: { type: String },
     scheduleTime: { type: String },
     createdOn: { type: Date }, // Timestamp of submission
