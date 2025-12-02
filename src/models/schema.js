@@ -2093,7 +2093,8 @@ const schemas = {
       type: Date,
       required: function () {
         return this.enableTimer;
-      }
+      },
+      prefixText:{ type: String }
     },
     createdOn: { type: Date }, // Timestamp of submission
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
