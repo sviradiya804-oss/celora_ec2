@@ -21,6 +21,47 @@ const getSymbol = (code) => {
   return symbols[code] || code;
 };
 
+const getFlagUrl = (currencyCode) => {
+  // Map common currencies to country codes for flagcdn
+  const currencyToCountry = {
+    USD: 'us',
+    EUR: 'eu',
+    GBP: 'gb',
+    INR: 'in',
+    JPY: 'jp',
+    AUD: 'au',
+    CAD: 'ca',
+    CNY: 'cn',
+    HKD: 'hk',
+    NZD: 'nz',
+    SGD: 'sg',
+    CHF: 'ch',
+    ZAR: 'za',
+    RUB: 'ru',
+    BRL: 'br',
+    MXN: 'mx',
+    ILS: 'il',
+    KRW: 'kr',
+    PLN: 'pl',
+    SEK: 'se',
+    TRY: 'tr',
+    AED: 'ae',
+    SAR: 'sa',
+    THB: 'th',
+    MYR: 'my',
+    IDR: 'id',
+    PHP: 'ph',
+    VND: 'vn',
+    NGN: 'ng',
+    EGP: 'eg',
+    PKR: 'pk',
+    BDT: 'bd'
+  };
+
+  const countryCode = currencyToCountry[currencyCode] || currencyCode.slice(0, 2).toLowerCase();
+  return `https://flagcdn.com/w320/${countryCode}.png`;
+};
+
 // Retry Logic with exponential backoff
 const fetchWithRetry = async (url, maxRetries = 3, delay = 1000) => {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -60,21 +101,29 @@ const updateExchangeRates = async () => {
 
     for (let item of records) {
       const code = item.currencyCode;
+      let rate = rates[code];
 
-      if (!code || !rates[code]) {
+      if (code === BASE) {
+        rate = 1;
+      }
+
+      if (!code || (code !== BASE && !rate)) {
         console.warn(`⚠️ Skipped ${item.country} - no rate for ${code}`);
         continue;
       }
 
-      item.rate = rates[code];
+      item.rate = rate;
       item.updatedOn = new Date();
       item.updatedBy = item.updatedBy || null;
 
       if (!item.symbol) item.symbol = getSymbol(code);
-      if (!item.flags) item.flags = code.toLowerCase();
+      // Update flag if missing or if it's just a code (not a URL)
+      if (!item.flags || !item.flags.includes('://')) {
+        item.flags = getFlagUrl(code);
+      }
 
       await item.save();
-      console.log(`✅ Updated ${code}: ${rates[code]}`);
+      console.log(`✅ Updated ${code}: ${rate}`);
     }
 
     console.log('🎉 Exchange rate update complete.');
