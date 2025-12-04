@@ -4,21 +4,13 @@ const mongoose = require('mongoose');
 const models = require('../models');
 const ExchangeRate = models.Exchangerate;
 
-const API_URL = 'https://api.frankfurter.app/latest';
+const getSymbolFromLib = require('currency-symbol-map');
+
+const API_URL = 'https://open.er-api.com/v6/latest/USD';
 const BASE = 'USD';
 
 const getSymbol = (code) => {
-  const symbols = {
-    USD: '$',
-    EUR: '€',
-    GBP: '£',
-    INR: '₹',
-    JPY: '¥',
-    AUD: 'A$',
-    CAD: 'C$',
-    CNY: '¥'
-  };
-  return symbols[code] || code;
+  return getSymbolFromLib(code) || code;
 };
 
 const getFlagUrl = (currencyCode) => {
@@ -91,13 +83,13 @@ const updateExchangeRates = async () => {
       return;
     }
 
-    const symbolsQuery = currencyCodes.join(',');
-    const url = `${API_URL}?base=${BASE}&symbols=${symbolsQuery}`;
+    // Open Exchange Rate API returns all rates, no need to filter by symbols in URL
+    const url = API_URL;
 
     const response = await fetchWithRetry(url);
     const { rates } = response.data;
 
-    if (!rates) throw new Error('❌ Invalid response from Frankfurter API');
+    if (!rates) throw new Error('❌ Invalid response from Exchange Rate API');
 
     for (let item of records) {
       const code = item.currencyCode;
@@ -107,23 +99,28 @@ const updateExchangeRates = async () => {
         rate = 1;
       }
 
-      if (!code || (code !== BASE && !rate)) {
-        console.warn(`⚠️ Skipped ${item.country} - no rate for ${code}`);
-        continue;
-      }
+      let updated = false;
 
-      item.rate = rate;
-      item.updatedOn = new Date();
-      item.updatedBy = item.updatedBy || null;
-
-      if (!item.symbol) item.symbol = getSymbol(code);
       // Update flag if missing or if it's just a code (not a URL)
-      if (!item.flags || !item.flags.includes('://')) {
+      if (code && (!item.flags || !item.flags.includes('://'))) {
         item.flags = getFlagUrl(code);
+        updated = true;
       }
 
-      await item.save();
-      console.log(`✅ Updated ${code}: ${rate}`);
+      if (code && (code === BASE || rate)) {
+        item.rate = rate;
+        if (!item.symbol) item.symbol = getSymbol(code);
+        updated = true;
+      } else {
+        console.warn(`⚠️ No rate found for ${item.country} (${code})`);
+      }
+
+      if (updated) {
+        item.updatedOn = new Date();
+        item.updatedBy = item.updatedBy || null;
+        await item.save();
+        console.log(`✅ Updated ${code}: Rate=${rate || 'N/A'}, Flag=${item.flags}`);
+      }
     }
 
     console.log('🎉 Exchange rate update complete.');

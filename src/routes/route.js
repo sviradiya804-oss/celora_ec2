@@ -16,13 +16,13 @@ const upload = multer({ storage: storage });
 // Custom middleware for public read access
 const publicOrAuthenticatedRead = async (req, res, next) => {
   const resource = req.params.indexName?.toLowerCase();
-  
+
   // Check if this is a public resource that anyone can read
   if (isPublicResource(resource, 'read')) {
     console.log(`[PublicRoute] Allowing public access to: ${req.method} ${req.path} (resource: ${resource})`);
     return next();
   }
-  
+
   // Not a public resource, require authentication and permission
   return authenticate(req, res, () => {
     return checkPermissionWithGroups('read')(req, res, next);
@@ -40,10 +40,11 @@ router.get('/:indexName', publicOrAuthenticatedRead, convertResponse, commonCont
 // Protected routes for creating and updating data
 // The 'upload.array('images', 10)' middleware will parse multiple files.
 // 'images' is the field name for the files. '10' is the maximum number of files allowed.
+
 router.post(
-  '/:indexName', 
-  authenticate, 
-  checkPermissionWithGroups('create'), 
+  '/:indexName',
+  authenticate,
+  checkPermissionWithGroups('create'),
   upload.any(), // Use multer middleware for multiple files,
   (req, res, next) => {
     // If the index is 'users', use the special controller.
@@ -57,14 +58,14 @@ router.post(
 );
 
 router.put(
-  '/:indexName/:id', 
-  authenticate, 
-  checkPermissionWithGroups('update'), 
+  '/:indexName/:id',
+  authenticate,
+  checkPermissionWithGroups('update'),
   upload.any(), // Use multer middleware for multiple files
   commonController.update
 );
-router.delete('/:indexName/:id',authenticate, checkPermissionWithGroups('delete'), 
-(req, res, next) => {
+router.delete('/:indexName/:id', authenticate, checkPermissionWithGroups('delete'),
+  (req, res, next) => {
     // If the index is 'users', use the special controller.
     // Otherwise, use the common one.
     if (req.params.indexName === 'user') {

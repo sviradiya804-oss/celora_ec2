@@ -16,13 +16,47 @@ const {
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
 
+
+const { countries } = require('countries-list');
+
+// Helper to find currency by country name
+const getCurrencyByCountry = (countryName) => {
+  if (!countryName) return null;
+  const normalizedName = countryName.toLowerCase().trim();
+
+  // Manual overrides for common aliases
+  const overrides = {
+    'usa': 'USD', 'us': 'USD', 'united states of america': 'USD',
+    'uk': 'GBP', 'great britain': 'GBP', 'england': 'GBP',
+    'europe': 'EUR', 'eu': 'EUR',
+    'uae': 'AED',
+    'korea': 'KRW', 'south korea': 'KRW',
+    'russia': 'RUB'
+  };
+
+  if (overrides[normalizedName]) return overrides[normalizedName];
+
+  // Search in countries-list
+  for (const code in countries) {
+    const country = countries[code];
+    if (country.name.toLowerCase() === normalizedName) {
+      // Handle currency as array or string
+      const currency = Array.isArray(country.currency) ? country.currency[0] : country.currency;
+      return currency ? currency.split(',')[0] : null;
+    }
+  }
+  return null;
+};
+
 // Coupon model (used when assigning coupon to retailer)
 const Coupon =
   mongoose.models.Coupon || mongoose.model('Coupon', require('../models/Coupon').schema);
 
 // Insert Handler
+// Insert Handler
 exports.insert = async (req, res, next) => {
-  const indexName = req.params.indexName;
+  const indexName = req.params.indexName || req.indexName;
+  console.log('Insert Controller - indexName:', indexName, 'Params:', req.params);
   const body = req.body;
   const isBulk = Array.isArray(body);
   const userId = req?.user?._id;
@@ -41,18 +75,18 @@ exports.insert = async (req, res, next) => {
       // Fetch relationship names
       if (data.relationship && Array.isArray(data.relationship) && data.relationship.length > 0) {
         try {
-          const RelationModel = mongoose.models['relationModel'] || 
+          const RelationModel = mongoose.models['relationModel'] ||
             mongoose.model('relationModel', Schema['relation'], 'relations');
-          
-          const relationIds = data.relationship.map(id => 
+
+          const relationIds = data.relationship.map(id =>
             typeof id === 'object' && id.$oid ? mongoose.Types.ObjectId(id.$oid) : mongoose.Types.ObjectId(id)
           );
-          
+
           const relations = await RelationModel.find(
             { _id: { $in: relationIds }, isDeleted: false },
             { name: 1 }
           ).lean();
-          
+
           enrichedData.relationshipNames = relations.map(r => r.name);
           console.log(`Added ${relations.length} relationship names:`, enrichedData.relationshipNames);
         } catch (err) {
@@ -64,18 +98,18 @@ exports.insert = async (req, res, next) => {
       // Fetch occasion names
       if (data.occasion && Array.isArray(data.occasion) && data.occasion.length > 0) {
         try {
-          const OccasionModel = mongoose.models['occasionModel'] || 
+          const OccasionModel = mongoose.models['occasionModel'] ||
             mongoose.model('occasionModel', Schema['occasion'], 'occasions');
-          
-          const occasionIds = data.occasion.map(id => 
+
+          const occasionIds = data.occasion.map(id =>
             typeof id === 'object' && id.$oid ? mongoose.Types.ObjectId(id.$oid) : mongoose.Types.ObjectId(id)
           );
-          
+
           const occasions = await OccasionModel.find(
             { _id: { $in: occasionIds }, isDeleted: false },
             { name: 1 }
           ).lean();
-          
+
           enrichedData.occasionNames = occasions.map(o => o.name);
           console.log(`Added ${occasions.length} occasion names:`, enrichedData.occasionNames);
         } catch (err) {
@@ -175,7 +209,7 @@ exports.insert = async (req, res, next) => {
     }
 
     const currentSchemaImageFields = Schema._imageFields[indexName];
-    
+
     // If sequence exists in schema, DO NOT allow bulk insert
     if (isBulk && hasSequence) {
       return next(
@@ -207,7 +241,7 @@ exports.insert = async (req, res, next) => {
           );
 
           Object.assign(data, uploadedFileMap);
-          
+
           const endTime = Date.now();
           console.log(`Jewelry upload completed: ${req.files.length} files in ${(endTime - startTime) / 1000}s (Full Quality - No Compression)`);
         } else {
@@ -245,7 +279,7 @@ exports.insert = async (req, res, next) => {
 
           await Promise.all(uploadPromises);
           Object.assign(data, uploadedFileMap);
-          
+
           const endTime = Date.now();
           console.log(`Upload completed for ${indexName}: ${req.files.length} files in ${(endTime - startTime) / 1000}s`);
         }
@@ -253,6 +287,21 @@ exports.insert = async (req, res, next) => {
 
       // --- ENRICH JEWELRY DATA ---
       data = await enrichJewelryData(data);
+
+      // --- ENRICH EXCHANGE RATE DATA ---
+      if (indexName === 'exchangerate' && data.country) {
+        data.country = data.country.toLowerCase();
+        if (!data.currencyCode) {
+          const code = getCurrencyByCountry(data.country);
+          if (code) data.currencyCode = code;
+        }
+
+        // Check for duplicates
+        const existing = await Model.findOne({ country: data.country, isDeleted: false });
+        if (existing) {
+          return next(new ApiError(400, `Exchange rate for country "${data.country}" already exists.`));
+        }
+      }
 
       // Audit Fields
       data.createdBy = userId;
@@ -317,6 +366,20 @@ exports.insert = async (req, res, next) => {
       bulkData = await Promise.all(bulkData.map(item => enrichJewelryData(item)));
     }
 
+    // Enrich exchange rate data in bulk
+    if (indexName === 'exchangerate') {
+      bulkData = bulkData.map(entry => {
+        if (entry.country) {
+          entry.country = entry.country.toLowerCase();
+          if (!entry.currencyCode) {
+            const code = getCurrencyByCountry(entry.country);
+            if (code) entry.currencyCode = code;
+          }
+        }
+        return entry;
+      });
+    }
+
     const insertedDocs = await Model.insertMany(bulkData, { ordered: false });
 
     if (indexName === 'exchangerate') {
@@ -358,6 +421,15 @@ exports.update = async (req, res, next) => {
   const indexName = req.params.indexName;
   const id = req.params.id;
   const data = { ...req.body };
+
+  // --- ENRICH EXCHANGE RATE DATA ---
+  if (indexName === 'exchangerate' && data.country) {
+    data.country = data.country.toLowerCase();
+    if (!data.currencyCode) {
+      const code = getCurrencyByCountry(data.country);
+      if (code) data.currencyCode = code;
+    }
+  }
 
   try {
     if (!id) {
@@ -431,7 +503,7 @@ exports.update = async (req, res, next) => {
     }
     // Inside your existing update controller logic
     if (indexName === 'retailer') {
-      const { status, couponId , selectedCoupon } = req.body;
+      const { status, couponId, selectedCoupon } = req.body;
 
       const Model =
         mongoose.models['retailerModel'] ||
@@ -713,35 +785,35 @@ exports.update = async (req, res, next) => {
     const Model =
       mongoose.models[`${indexName}Model`] ||
       mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
-      
+
     // Handle role field conversion for user updates
     console.log('Update Debug - Index Name:', indexName);
     console.log('Update Debug - Original Data:', data);
-    
+
     if (indexName === 'user') {
       try {
         // Get the User model
         const UserModel = mongoose.models.User || mongoose.model('User', Schema['user']);
-        
+
         // Convert role to ObjectId if present
         if (data.role) {
           data.role = new mongoose.Types.ObjectId(data.role.toString());
         }
-        
+
         // Find and update user directly using UserModel
         const updatedUser = await UserModel.findByIdAndUpdate(
           id,
           { $set: data },
           { new: true, runValidators: true }
         );
-        
+
         if (!updatedUser) {
           return next(new ApiError(404, 'User not found'));
         }
 
         // Return the updated user directly
         return res.status(200).json(updatedUser);
-        
+
       } catch (err) {
         return next(new ApiError(400, `Error updating user: ${err.message}`));
       }
