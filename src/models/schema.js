@@ -856,13 +856,15 @@ const schemas = {
     cadCode: { type: String, unique: true },
 
     // Metal Weight Configuration with specific parameters
-    metalWeight: {
+    metalWeight: [
+      {
       weight: { type: Number }, // in grams
       metalType: {
         type: String,
         required: true
       }
-    },
+    }
+    ],
 
     averageWidth: { type: Number }, // in mm
     vintageNumber: { type: String },
