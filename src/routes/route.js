@@ -30,6 +30,12 @@ const publicOrAuthenticatedRead = async (req, res, next) => {
 };
 
 // Middleware to check for the indexName in the URL
+// Allow public POST for newsletter
+router.post('/newsletter', (req, res, next) => {
+  req.params.indexName = 'newsletter';
+  next();
+}, commonController.insert);
+
 router.use('/:indexName', checkIndex);
 
 // Access routes for finding data - allow public access for guest-accessible resources
