@@ -858,12 +858,12 @@ const schemas = {
     // Metal Weight Configuration with specific parameters
     metalWeight: [
       {
-      weight: { type: Number }, // in grams
-      metalType: {
-        type: String,
-        required: true
+        weight: { type: Number }, // in grams
+        metalType: {
+          type: String,
+          required: true
+        }
       }
-    }
     ],
 
     averageWidth: { type: Number }, // in mm
@@ -1742,18 +1742,8 @@ const schemas = {
     // allowThisCoupon
     categoryWise: { type: Boolean },
     productWise: { type: Boolean },
-    selectedCategory: [
-      {
-        categoryName: { type: String }, // Reference to the product category name
-      }
-
-    ], // Reference to the product category ex: 'Engagement Rings', 'Wedding Rings'..
-    selectedProducts: [
-      {
-        selectedProductIds: { type: mongoose.Schema.Types.ObjectId, ref: 'jewelry' },
-
-      }
-    ],
+    selectedCategory: [{ type: String }], // Ex: ['Engagement Rings', 'Wedding Rings']
+    selectedProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'jewelry' }],
 
     couponImage: { type: String }, // Image URL or path
     isActive: { type: Boolean, default: true },

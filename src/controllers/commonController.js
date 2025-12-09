@@ -66,6 +66,35 @@ exports.insert = async (req, res, next) => {
   const hasSequence = Model.schema.paths['sequence'];
 
   try {
+    // --- Parse Coupon Specific Fields (Multipart/Form-Data handling) ---
+    if (indexName === 'coupon') {
+      const keysToParse = ['dateRange', 'selectedCategory', 'selectedProducts'];
+      keysToParse.forEach(key => {
+        if (body[key] && typeof body[key] === 'string') {
+          try {
+            body[key] = JSON.parse(body[key]);
+          } catch (e) {
+            console.error(`Error parsing ${key} for coupon:`, e);
+          }
+        }
+      });
+
+      // Transform generic Object structure to Simple Array for schema compatibility
+      // Input: [{categoryName: 'A'}] -> Output: ['A']
+      if (Array.isArray(body.selectedCategory)) {
+        body.selectedCategory = body.selectedCategory.map(item =>
+          typeof item === 'object' && item.categoryName ? item.categoryName : item
+        );
+      }
+
+      // Input: [{selectedProductIds: 'ID'}] -> Output: ['ID']
+      if (Array.isArray(body.selectedProducts)) {
+        body.selectedProducts = body.selectedProducts.map(item =>
+          typeof item === 'object' && item.selectedProductIds ? item.selectedProductIds : item
+        );
+      }
+    }
+
     // --- Helper Function: Enrich Jewelry Data ---
     const enrichJewelryData = async (data) => {
       if (indexName !== 'jewelry') return data;
