@@ -66,15 +66,6 @@ jobs:
             az webapp config appsettings set --name celoraApi --resource-group $RESOURCE_GROUP --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true
             az webapp config set --name celoraApi --resource-group $RESOURCE_GROUP --startup-file "node src/server.js"
 
-      - name: Stop Web App
-        uses: azure/CLI@v1
-        with:
-          inlineScript: |
-            RESOURCE_GROUP=$(az webapp list --query "[?name=='celoraApi'].resourceGroup" -o tsv)
-            az webapp stop --name celoraApi --resource-group $RESOURCE_GROUP
-            echo "App stopped. Waiting 10s..."
-            sleep 10
-
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
         uses: azure/webapps-deploy@v3
