@@ -14,4 +14,7 @@ router.get('/sitemap.xml', sitemapController.getSitemap);
 // Statistics endpoint for debugging (optional - can be protected with auth)
 router.get('/sitemap-stats', sitemapController.getSitemapStats);
 
+// Visual sitemap data endpoint (JSON)
+router.get('/sitemap-data', sitemapController.getVisualSitemap);
+
 module.exports = router;

@@ -803,12 +803,12 @@ const schemas = {
     // Categories and Classification
     category: { value: { type: String } },
     subCategory: { type: mongoose.Schema.Types.ObjectId, value: { type: String } },
-    collection: { type: mongoose.Schema.Types.ObjectId, ref: 'Collection' },
+    // collection: { type: mongoose.Schema.Types.ObjectId, ref: 'Collection' },
     jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Ring', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
 
     sale: {
       saleActive: { type: Boolean, default: true },
-      percentage: { type: Number, default: 20 }
+      percentage: { type: Number }
     },
 
     type: {

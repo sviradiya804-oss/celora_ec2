@@ -88,7 +88,7 @@ async function getBlogPosts() {
  */
 async function generateSitemap() {
   const baseUrl = 'https://celorajewelry.com';
-  
+
   // Static pages
   const staticPages = [
     { url: '/', changefreq: 'daily', priority: 1.0 },
@@ -166,7 +166,7 @@ async function generateSitemap() {
 const getSitemap = async (req, res) => {
   try {
     const xml = await generateSitemap();
-    
+
     res.header('Content-Type', 'application/xml');
     res.header('Cache-Control', 'public, max-age=3600'); // Cache for 1 hour
     res.send(xml);
@@ -206,10 +206,253 @@ const getSitemapStats = async (req, res) => {
   }
 };
 
+/**
+ * Get visual sitemap data (JSON)
+ */
+const getVisualSitemap = async (req, res) => {
+  try {
+    const fetchModelData = async (modelName, schemaKey, collectionName, query = { isActive: true, isDeleted: false }) => {
+      const Model = mongoose.models[modelName] || mongoose.model(modelName, Schema[schemaKey], collectionName);
+      return Model.find(query).sort({ sequence: 1 }).lean();
+    };
+
+    // Fetch all required data in parallel
+    const [
+      engagementStyles,
+      weddingBandStyles,
+      pendantStyles,
+      earringStyles,
+      braceletStyles,
+      shapes,
+      relations,
+      occasions,
+      jewelryProducts
+    ] = await Promise.all([
+      fetchModelData('engagementsubtypelistModel', 'engagementsubtypelist', 'engagementsubtypelists'),
+      fetchModelData('weddingbandssubtypelistModel', 'weddingbandssubtypelist', 'weddingbandssubtypelists'),
+      fetchModelData('pendentsubtypelistModel', 'pendentsubtypelist', 'pendentsubtypelists'),
+      fetchModelData('earringssubtypelistModel', 'earringssubtypelist', 'earringssubtypelists'),
+      fetchModelData('braceletsubtypelistModel', 'braceletsubtypelist', 'braceletsubtypelists'),
+      fetchModelData('shapeModel', 'shape', 'shapes'),
+      fetchModelData('relationModel', 'relation', 'relations'),
+      fetchModelData('occasionModel', 'occasion', 'occasions'),
+      fetchModelData('jewelryModel', 'jewelry', 'jewelrys', { isDeleted: { $ne: true } })
+    ]);
+
+    // Helper to format links
+    const formatLink = (name, prefix) => ({
+      name,
+      url: `${prefix}/${name.toLowerCase().replace(/\s+/g, '-')}`
+    });
+
+    // Helper to get products by type
+    const getProductsByType = (type, prefix) => {
+      return jewelryProducts
+        .filter(p => p.jewelryType === type)
+        .slice(0, 10) // Limit to 10 products per category for the sitemap view
+        .map(p => ({
+          name: p.title,
+          url: `${prefix}/product-view/${p.slug}`
+        }));
+    };
+
+    const sitemapData = [
+      {
+        title: "Engagement Rings",
+        columns: [
+          {
+            subtitle: "Style",
+            links: engagementStyles.map(s => formatLink(s.name, '/engagement-rings'))
+          },
+          {
+            subtitle: "Shape",
+            links: shapes.map(s => ({
+              name: `${s.name} Engagement Rings`,
+              url: `/engagement-rings/${s.name.toLowerCase()}`
+            }))
+          },
+          {
+            subtitle: "Products",
+            links: getProductsByType('Engagement Ring', '/engagement-ring')
+          }
+        ]
+      },
+      {
+        title: "Wedding Ring Bands",
+        columns: [
+          {
+            subtitle: "Style",
+            links: weddingBandStyles.map(s => formatLink(s.name, '/wedding-bands'))
+          },
+          {
+            subtitle: "Shape",
+            links: shapes.map(s => ({
+              name: `${s.name} Wedding Ring Bands`,
+              url: `/wedding-bands/${s.name.toLowerCase()}`
+            }))
+          },
+          {
+            subtitle: "Products",
+            links: getProductsByType('Wedding Ring', '/wedding-bands')
+          }
+        ]
+      },
+      {
+        title: "Diamond Earrings",
+        columns: [
+          {
+            subtitle: "Style",
+            links: earringStyles.map(s => formatLink(s.name, '/earrings'))
+          },
+          {
+            subtitle: "Shape",
+            links: shapes.map(s => ({
+              name: `${s.name} Diamond Earrings`,
+              url: `/earrings/${s.name.toLowerCase()}`
+            }))
+          },
+          {
+            subtitle: "Products",
+            links: getProductsByType('Earrings', '/diamond-earring')
+          }
+        ]
+      },
+      {
+        title: "Diamond Bracelets",
+        columns: [
+          {
+            subtitle: "Style",
+            links: braceletStyles.map(s => formatLink(s.name, '/bracelets'))
+          },
+          {
+            subtitle: "Shape",
+            links: shapes.map(s => ({
+              name: `${s.name} Diamond Bracelets`,
+              url: `/bracelets/${s.name.toLowerCase()}`
+            }))
+          },
+          {
+            subtitle: "Products",
+            links: getProductsByType('Bracelet', '/bracelets')
+          }
+        ]
+      },
+      {
+        title: "Necklaces",
+        columns: [
+          {
+            subtitle: "Style",
+            links: pendantStyles.map(s => formatLink(s.name, '/necklace'))
+          },
+          {
+            subtitle: "Shape",
+            links: shapes.map(s => ({
+              name: `${s.name} Necklaces`,
+              url: `/necklace/${s.name.toLowerCase()}`
+            }))
+          },
+          {
+            subtitle: "Products",
+            links: getProductsByType('Necklace', '/necklace')
+          }
+        ]
+      },
+      {
+        title: "Pendants",
+        columns: [
+          {
+            subtitle: "Style",
+            links: pendantStyles.map(s => formatLink(s.name, '/pendants'))
+          },
+          {
+            subtitle: "Shape",
+            links: shapes.map(s => ({
+              name: `${s.name} Pendants`,
+              url: `/pendants/${s.name.toLowerCase()}`
+            }))
+          },
+          {
+            subtitle: "Products",
+            links: getProductsByType('Pendant', '/pendants')
+          }
+        ]
+      },
+      {
+        title: "Gifting",
+        columns: [
+          {
+            subtitle: "Shop By Relationship",
+            links: relations.map(r => formatLink(r.name, '/gifting/relationship'))
+          },
+          {
+            subtitle: "Shop By Occasion",
+            links: occasions.map(o => formatLink(o.name, '/gifting/occasion'))
+          },
+          {
+            subtitle: "Shop By Category",
+            links: [
+              { name: "Rings", url: "/gifting/rings" },
+              { name: "Earrings", url: "/gifting/earrings" },
+              { name: "Bracelets", url: "/gifting/bracelets" },
+              { name: "Necklaces", url: "/gifting/necklaces" },
+              { name: "Pendants", url: "/gifting/pendants" }
+            ]
+          },
+          {
+            subtitle: "Shop By Price",
+            links: [
+              { name: "Under $500", url: "/jewelry-all/under-five-hundred-dollars" },
+              { name: "Under $1000", url: "/jewelry-all/under-one-thousand-dollars" },
+              { name: "Under $1500", url: "/jewelry-all/under-one-thousand-five-hundred-dollars" },
+              { name: "Over $2000", url: "/jewelry-all/over-two-thousand-dollars" }
+            ]
+          }
+        ]
+      },
+      {
+        title: "Customization",
+        columns: [
+          {
+            subtitle: "",
+            links: [
+              { name: "Start With Ring Setting", url: "/customization/start-with-setting" },
+              { name: "Select Your Flawless Diamond", url: "/customization/select-diamond" }
+            ]
+          }
+        ]
+      },
+      {
+        title: "Others",
+        columns: [
+          {
+            subtitle: "",
+            links: [
+              { name: "About Us", url: "/about-us" },
+              { name: "FAQs", url: "/faqs" },
+              { name: "Find Your Ring Size", url: "/ring-size-guide" },
+              { name: "CSR", url: "/csr" },
+              { name: "Blog", url: "/blog" },
+              { name: "Wishlist", url: "/wishlist" },
+              { name: "Virtual Appointment", url: "/virtual-appointment" },
+              { name: "Careers", url: "/careers" }
+            ]
+          }
+        ]
+      }
+    ];
+
+    res.json({ success: true, data: sitemapData });
+  } catch (error) {
+    console.error('Error generating visual sitemap:', error);
+    res.status(500).json({ success: false, message: 'Error generating visual sitemap' });
+  }
+};
+
 module.exports = {
   getSitemap,
   getSitemapStats,
   generateSitemap,
   getJewelryItems,
-  getBlogPosts
+  getBlogPosts,
+  getVisualSitemap
 };
