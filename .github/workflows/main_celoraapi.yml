@@ -30,13 +30,16 @@ jobs:
           npm run test --if-present
 
       - name: Zip artifact for deployment
-        run: zip -r release.zip . -x "node_modules/*" ".git/*" ".github/*"
+        run: |
+          npm prune --production
+          zip -r release.zip . -x ".git/*" ".github/*" "uploads/*" "test-*"
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
           path: release.zip
+          retention-days: 1
 
   deploy:
     runs-on: ubuntu-latest
@@ -58,12 +61,22 @@ jobs:
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_450E878B9BED40E5B4D3B5CDC75292B7 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_E7A6B85B003041ADB5548841447039B2 }}
 
-      - name: Enable Build During Deployment
+      - name: Pre-Deployment Check & Backup State
+        id: pre-deploy
         uses: azure/CLI@v1
         with:
           inlineScript: |
             RESOURCE_GROUP=$(az webapp list --query "[?name=='celoraApi'].resourceGroup" -o tsv)
-            az webapp config appsettings set --name celoraApi --resource-group $RESOURCE_GROUP --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true
+            LAST_ID=$(az webapp deployment list --name celoraApi --resource-group $RESOURCE_GROUP --query '[?active].id' -o tsv | head -n 1)
+            echo "LAST_DEPLOYMENT_ID=$LAST_ID" >> $GITHUB_OUTPUT
+            echo "Captured Last Deployment ID: $LAST_ID"
+
+      - name: Disable Build During Deployment (Pre-Built)
+        uses: azure/CLI@v1
+        with:
+          inlineScript: |
+            RESOURCE_GROUP=$(az webapp list --query "[?name=='celoraApi'].resourceGroup" -o tsv)
+            az webapp config appsettings set --name celoraApi --resource-group $RESOURCE_GROUP --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false
             az webapp config set --name celoraApi --resource-group $RESOURCE_GROUP --startup-file "node src/server.js"
 
       - name: 'Deploy to Azure Web App'
@@ -74,10 +87,50 @@ jobs:
           slot-name: 'Production'
           package: release.zip
 
-      - name: Start Web App
+      - name: Health Check & Auto-Rollback
         if: always()
         uses: azure/CLI@v1
         with:
           inlineScript: |
+            HEALTH_URL="https://celoraapi.azurewebsites.net/health"
+            APP_NAME="celoraApi"
             RESOURCE_GROUP=$(az webapp list --query "[?name=='celoraApi'].resourceGroup" -o tsv)
-            az webapp start --name celoraApi --resource-group $RESOURCE_GROUP
+            LAST_ID="${{ steps.pre-deploy.outputs.LAST_DEPLOYMENT_ID }}"
+            
+            echo "Verifying deployment health at $HEALTH_URL..."
+            
+            MAX_RETRIES=12
+            RETRY_COUNT=0
+            IS_HEALTHY=0
+            
+            while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+                sleep 10
+                STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" $HEALTH_URL)
+                echo "Attempt $((RETRY_COUNT+1)): Status $STATUS_CODE"
+                
+                if [ "$STATUS_CODE" == "200" ]; then
+                    IS_HEALTHY=1
+                    break
+                fi
+                RETRY_COUNT=$((RETRY_COUNT+1))
+            done
+            
+            if [ $IS_HEALTHY -eq 1 ]; then
+                echo "Health check PASSED."
+            else
+                echo "Health check FAILED."
+                if [ ! -z "$LAST_ID" ]; then
+                    echo "Initiating ROLLBACK to deployment ID: $LAST_ID"
+                    az webapp deployment redeploy --id $LAST_ID --name $APP_NAME --resource-group $RESOURCE_GROUP
+                    if [ $? -eq 0 ]; then
+                        echo "Rollback initiated successfully."
+                        exit 1 # Fail the workflow so we know something went wrong, even though we rolled back
+                    else
+                        echo "Rollback failed!"
+                        exit 1
+                    fi
+                else
+                    echo "No previous deployment ID found. Cannot rollback."
+                    exit 1
+                fi
+            fi
