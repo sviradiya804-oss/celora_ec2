@@ -1,5 +1,9 @@
 console.log('[TRACE] Starting server.js...');
-require('dotenv').config();
+try {
+  require('dotenv').config();
+} catch (error) {
+  console.warn('[TRACE] dotenv not found, assuming environment variables are set.');
+}
 const app = require('./app');
 const connectDB = require('./config/database');
 
