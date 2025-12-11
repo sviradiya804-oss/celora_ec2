@@ -1,7 +1,7 @@
 # Docs for the Azure Web Apps Deploy action: https://github.com/Azure/webapps-deploy
 # More GitHub Actions for Azure: https://github.com/Azure/actions
 
-name: Build and deploy Node.js app to Azure Web App - celoraapi
+name: Build and deploy Node.js app to Azure Web App - celoraApi
 
 on:
   push:
@@ -13,28 +13,98 @@ on:
   workflow_dispatch:
 
 jobs:
+  # ============================================================
+  # BUILD JOB - Installs dependencies and creates deployment package
+  # ============================================================
   build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.x'
           cache: 'npm'
 
+      # Install ALL dependencies first (including devDependencies for any build steps)
       - name: Install dependencies
-        run: npm ci --production --ignore-scripts
+        run: npm ci
 
+      # Optional: Run tests if you have any
+      - name: Run tests
+        run: npm test
+        continue-on-error: true
+
+      # Prune dev dependencies - keep only production deps for deployment
+      - name: Prune dev dependencies for production
+        run: npm prune --production
+
+      # Create deployment package with all necessary files
       - name: Zip artifact for deployment
-        run: zip -r release.zip . -x '*.git*'
+        run: |
+          zip -r release.zip . \
+            -x "*.git*" \
+            -x "*.github*" \
+            -x "*.vscode*" \
+            -x "*.env*" \
+            -x "node_modules/.cache/*" \
+            -x "tests/*" \
+            -x "__tests__/*"
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
           path: release.zip
+          retention-days: 1
+
+  # ============================================================
+  # DEPLOY JOB - Deploys to Azure Web App
+  # ============================================================
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+    # Only deploy on push to main or manual trigger, not on PRs
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    
+    permissions:
+      id-token: write  # Required for requesting the JWT
+      contents: read   # Required for actions/checkout
+
+    environment:
+      name: 'Production'
+      url: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
+
+    steps:
+      - name: Download artifact from build job
+        uses: actions/download-artifact@v4
+        with:
+          name: node-app
+
+      - name: Unzip artifact for deployment
+        run: unzip release.zip -d ./deploy
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_FEC6154717894FE198F62E465F7D4948 }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_73FA0A8A001E4B539404D79AB5E07879 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_FF2FFADF5924497BB565CFACFE302F40 }}
+
+      - name: Deploy to Azure Web App
+        id: deploy-to-webapp
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: 'celoraApi'
+          slot-name: 'Production'
+          package: ./deploy
+
+      - name: Deployment completed
+        run: |
+          echo "✅ Deployment completed successfully!"
+          echo "🌐 App URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}"
