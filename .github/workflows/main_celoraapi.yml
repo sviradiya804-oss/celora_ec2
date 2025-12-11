@@ -1,14 +1,3 @@
-# Docs for the Azure Web Apps Deploy action: https://github.com/Azure/webapps-deploy
-# More GitHub Actions for Azure: https://github.com/Azure/actions
-
-name: Build and deploy Node.js app to Azure Web App - celoraApi
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,11 +7,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ⭐ Install only production dependencies (dotenv included)
-      - name: Install dependencies
-        run: npm install --omit=dev
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'  # or your preferred version
+          cache: 'npm'
 
-      # ⭐ Zip AFTER installing node_modules
+      - name: Install dependencies
+        run: npm ci --production
+
       - name: Zip artifact for deployment
         run: zip -r release.zip . -x '*.git*'
 
@@ -31,31 +24,3 @@ jobs:
         with:
           name: node-app
           path: release.zip
-
-  deploy:
-    runs-on: ubuntu-latest
-    needs: build
-    permissions:
-      id-token: write
-      contents: read
-
-    steps:
-      - name: Download artifact from build job
-        uses: actions/download-artifact@v4
-        with:
-          name: node-app
-
-      - name: Login to Azure
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_FEC6154717894FE198F62E465F7D4948 }}
-          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_73FA0A8A001E4B539404D79AB5E07879 }}
-          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_FF2FFADF5924497BB565CFACFE302F40 }}
-
-      # ⭐ Correct deployment
-      - name: Deploy to Azure Web App
-        uses: azure/webapps-deploy@v3
-        with:
-          app-name: 'celoraApi'
-          slot-name: 'Production'
-          package: release.zip
