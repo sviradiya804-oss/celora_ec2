@@ -14,7 +14,8 @@ on:
 
 jobs:
   # ============================================================
-  # BUILD JOB - Installs dependencies and creates deployment package
+  # BUILD JOB - Package code only (no node_modules)
+  # Azure's Oryx will run npm install during deployment
   # ============================================================
   build:
     runs-on: ubuntu-latest
@@ -29,32 +30,32 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.x'
-          cache: 'npm'
 
-      # Install ALL dependencies first (including devDependencies for any build steps)
-      - name: Install dependencies
-        run: npm ci
+      # Validate package.json and package-lock.json exist
+      - name: Validate npm files
+        run: |
+          echo "📦 Checking package files..."
+          ls -la package*.json
+          echo "✅ Package files found"
 
-      # Optional: Run tests if you have any
-      - name: Run tests
-        run: npm test
-        continue-on-error: true
-
-      # Prune dev dependencies - keep only production deps for deployment
-      - name: Prune dev dependencies for production
-        run: npm prune --production
-
-      # Create deployment package with all necessary files
-      - name: Zip artifact for deployment
+      # Create a lightweight deployment package (NO node_modules)
+      # Azure's Oryx build system will run npm install
+      - name: Create deployment package
         run: |
           zip -r release.zip . \
             -x "*.git*" \
             -x "*.github*" \
             -x "*.vscode*" \
             -x "*.env*" \
-            -x "node_modules/.cache/*" \
+            -x "node_modules/*" \
             -x "tests/*" \
-            -x "__tests__/*"
+            -x "__tests__/*" \
+            -x "*.md" \
+            -x ".eslint*" \
+            -x ".prettier*" \
+            -x ".husky/*"
+          echo "📦 Package size:"
+          ls -lh release.zip
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
@@ -64,7 +65,7 @@ jobs:
           retention-days: 1
 
   # ============================================================
-  # DEPLOY JOB - Deploys to Azure Web App
+  # DEPLOY JOB - Deploy to Azure (Oryx will run npm install)
   # ============================================================
   deploy:
     runs-on: ubuntu-latest
@@ -75,10 +76,6 @@ jobs:
     permissions:
       id-token: write  # Required for requesting the JWT
       contents: read   # Required for actions/checkout
-
-    environment:
-      name: 'Production'
-      url: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
 
     steps:
       - name: Download artifact from build job
@@ -96,6 +93,30 @@ jobs:
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_73FA0A8A001E4B539404D79AB5E07879 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_FF2FFADF5924497BB565CFACFE302F40 }}
 
+      # Configure Azure to run npm install during deployment
+      - name: Configure Azure App Settings for Oryx Build
+        uses: azure/appservice-settings@v1
+        with:
+          app-name: 'celoraApi'
+          app-settings-json: |
+            [
+              {
+                "name": "SCM_DO_BUILD_DURING_DEPLOYMENT",
+                "value": "true",
+                "slotSetting": false
+              },
+              {
+                "name": "WEBSITE_NODE_DEFAULT_VERSION",
+                "value": "~22",
+                "slotSetting": false
+              },
+              {
+                "name": "ENABLE_ORYX_BUILD",
+                "value": "true",
+                "slotSetting": false
+              }
+            ]
+
       - name: Deploy to Azure Web App
         id: deploy-to-webapp
         uses: azure/webapps-deploy@v3
@@ -104,7 +125,8 @@ jobs:
           slot-name: 'Production'
           package: ./deploy
 
-      - name: Deployment completed
+      - name: Deployment Status
         run: |
-          echo "✅ Deployment completed successfully!"
+          echo "✅ Deployment completed!"
           echo "🌐 App URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}"
+          echo "📋 Azure Oryx will now run 'npm install' and start the app"
