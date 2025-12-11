@@ -1,3 +1,4 @@
+console.log('[INFO] Server version 1.0.2');
 console.log('[TRACE] Starting server.js...');
 try {
   require('dotenv').config();
