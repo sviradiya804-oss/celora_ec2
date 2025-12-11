@@ -35,15 +35,7 @@ jobs:
           path: |
             .
             !node_modules/
-            !.git/
-            !.github/
-            !.vscode/
-            !release.zip
-            !*.xlsx
-            !db-backups/
-            !postman-collections/
-            !*.postman_collection.json
-            !test-*.js
+            
 
   deploy:
     runs-on: ubuntu-latest
