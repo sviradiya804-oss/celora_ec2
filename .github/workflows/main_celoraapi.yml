@@ -18,8 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ⭐ Install only production dependencies (dotenv included)
+      - name: Install dependencies
+        run: npm install --omit=dev
+
+      # ⭐ Zip AFTER installing node_modules
       - name: Zip artifact for deployment
-        run: zip -r release.zip . -x '*.git*' -x 'node_modules/*'
+        run: zip -r release.zip . -x '*.git*'
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
@@ -47,8 +52,8 @@ jobs:
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_73FA0A8A001E4B539404D79AB5E07879 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_FF2FFADF5924497BB565CFACFE302F40 }}
 
-      - name: 'Deploy to Azure Web App'
-        id: deploy-to-webapp
+      # ⭐ Correct deployment
+      - name: Deploy to Azure Web App
         uses: azure/webapps-deploy@v3
         with:
           app-name: 'celoraApi'
