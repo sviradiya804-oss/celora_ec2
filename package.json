@@ -1,6 +1,6 @@
 {
   "name": "Celora-jewelry-backend",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Backend server for Celora Jewelry Platform (B2B2C Marketplace)",
   "main": "src/server.js",
   "scripts": {
