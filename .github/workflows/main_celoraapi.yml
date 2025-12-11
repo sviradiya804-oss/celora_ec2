@@ -32,10 +32,18 @@ jobs:
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
-          name: node-app
           path: |
             .
             !node_modules/
+            !.git/
+            !.github/
+            !.vscode/
+            !release.zip
+            !*.xlsx
+            !db-backups/
+            !postman-collections/
+            !*.postman_collection.json
+            !test-*.js
 
   deploy:
     runs-on: ubuntu-latest
@@ -53,9 +61,9 @@ jobs:
       - name: Login to Azure
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_62862F8D68B14B6CA9E76F5B26A9F304 }}
-          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_C0D22B12CDCC41BFA438085EEA2C3B78 }}
-          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_6110796278A24A48B75D72822993ED9E }}
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_466B727D89A142CFA8E11A988F24E53C }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_450E878B9BED40E5B4D3B5CDC75292B7 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_E7A6B85B003041ADB5548841447039B2 }}
 
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
