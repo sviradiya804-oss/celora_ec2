@@ -95,6 +95,20 @@ exports.insert = async (req, res, next) => {
       }
     }
 
+    // --- Parse Banner Hotspots ---
+    if (indexName === 'banner') {
+      const keysToParse = ['desktophotspots', 'mobilehotspots'];
+      keysToParse.forEach(key => {
+        if (body[key] && typeof body[key] === 'string') {
+          try {
+            body[key] = JSON.parse(body[key]);
+          } catch (e) {
+            console.error(`Error parsing ${key} for banner:`, e);
+          }
+        }
+      });
+    }
+
     // --- Helper Function: Enrich Jewelry Data ---
     const enrichJewelryData = async (data) => {
       if (indexName !== 'jewelry') return data;
@@ -458,6 +472,20 @@ exports.update = async (req, res, next) => {
       const code = getCurrencyByCountry(data.country);
       if (code) data.currencyCode = code;
     }
+  }
+
+  // --- PARSE BANNER HOTSPOTS ---
+  if (indexName === 'banner') {
+    const keysToParse = ['desktophotspots', 'mobilehotspots'];
+    keysToParse.forEach(key => {
+      if (data[key] && typeof data[key] === 'string') {
+        try {
+          data[key] = JSON.parse(data[key]);
+        } catch (e) {
+          console.error(`Error parsing ${key} for banner:`, e);
+        }
+      }
+    });
   }
 
   try {
