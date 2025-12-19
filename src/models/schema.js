@@ -799,8 +799,6 @@ const schemas = {
     title: { type: String, required: true },
     description: { type: String },
     slug: { type: String, unique: true },
-    length:{ type: Number }, 
-    caratWeight:{ type: Number },
 
     // Categories and Classification
     category: { value: { type: String } },
@@ -809,7 +807,7 @@ const schemas = {
     jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Ring', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
 
     sale: {
-      saleActive: { type: Boolean, default: false },
+      saleActive: { type: Boolean, default: true },
       percentage: { type: Number }
     },
 
