@@ -19,24 +19,20 @@ jobs:
       # Checkout source code
       - uses: actions/checkout@v4
 
-      # Create lightweight deployment package (no node_modules)
-      - name: Create deployment package
+      # Zip source code without node_modules
+      - name: Zip artifact for deployment
         run: |
           zip -r release.zip . \
           -x '*.git*' \
-          -x '.github/*' \
           -x 'node_modules/*' \
-          -x 'tests/*' \
-          -x '*.md' \
-          -x '.env.example'
+          -x '.github/*'
 
-      # Upload artifact for deployment
+      # Upload ZIP for deployment job
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
           path: release.zip
-          retention-days: 1
 
   deploy:
     runs-on: ubuntu-latest
@@ -44,9 +40,6 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    environment:
-      name: 'Production'
-      url: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
 
     steps:
       # Download build artifact
@@ -63,9 +56,8 @@ jobs:
           tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_73FA0A8A001E4B539404D79AB5E07879 }}
           subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_FF2FFADF5924497BB565CFACFE302F40 }}
 
-      # Deploy to Azure Web App
+      # Deploy ZIP to Azure Web App
       - name: Deploy to Azure Web App
-        id: deploy-to-webapp
         uses: azure/webapps-deploy@v3
         with:
           app-name: 'celoraApi'
