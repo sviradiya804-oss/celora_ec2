@@ -1263,11 +1263,9 @@ const schemas = {
       }],
 
       // Additional image types
-      main: [{ type: String }], // Main product showcase images
+      
       model: [{ type: String }], // Model wearing images
-      lifestyle: [{ type: String }], // Lifestyle/context images
-      detail: [{ type: String }], // Close-up detail images
-      thumbnail: { type: String }, // Single thumbnail for listings
+      
 
       // 360 model support (for future implementation)
       model360: {
@@ -2557,7 +2555,7 @@ const schemas = {
       couponImage: 'single' // Image URL or path for the coupon
     },
     jewelry: {
-      // Main product images
+      // Main product images by shape
       'images.oval': 'multiple',
       'images.round': 'multiple',
       'images.pear': 'multiple',
@@ -2567,13 +2565,15 @@ const schemas = {
       'images.marquise': 'multiple',
       'images.radiant': 'multiple',
       'images.cushion': 'multiple',
-      'images.heart': 'multiple',
+      'images.heart': 'multiple',     
+      'images.model': 'multiple',
+      
       // Variation images by metal and color
       'variationImages': 'multiple',
-      // Lifestyle and detail images
+      // Lifestyle and detail images (legacy)
       'lifestyleImages': 'multiple',
       'detailImages': 'multiple',
-      // Thumbnail for listings
+      // Thumbnail for listings (legacy)
       'thumbnailImage': 'single'
     }
   },
