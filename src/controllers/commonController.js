@@ -465,6 +465,24 @@ exports.update = async (req, res, next) => {
   const id = req.params.id;
   const data = { ...req.body };
 
+  // Debug logging for jewelry updates - at the very start
+  if (indexName === 'jewelry') {
+    console.log('\n========== JEWELRY UPDATE DEBUG START ==========');
+    console.log('[DEBUG] req.body keys:', Object.keys(req.body));
+    console.log('[DEBUG] req.files count:', req.files ? req.files.length : 0);
+    if (req.files && req.files.length > 0) {
+      console.log('[DEBUG] File fieldnames:', req.files.map(f => f.fieldname));
+    }
+    console.log('[DEBUG] data.images exists:', !!data.images);
+    if (data.images) {
+      console.log('[DEBUG] data.images:', JSON.stringify(data.images, null, 2));
+    }
+    // Check for keys containing 'images' with dot notation
+    const imagesDotKeys = Object.keys(data).filter(k => k.startsWith('images.'));
+    console.log('[DEBUG] Keys starting with "images.":', imagesDotKeys);
+    console.log('========== JEWELRY UPDATE DEBUG END ==========\n');
+  }
+
   // --- ENRICH EXCHANGE RATE DATA ---
   if (indexName === 'exchangerate' && data.country) {
     data.country = data.country.toLowerCase();
@@ -1029,19 +1047,19 @@ exports.update = async (req, res, next) => {
       for (const key of Object.keys(obj)) {
         const value = obj[key];
         const newKey = prefix ? `${prefix}.${key}` : key;
-        
+
         // Skip null/undefined values
         if (value === null || value === undefined) {
           continue;
         }
-        
+
         // Check if value is a plain object (not array, not Date, not ObjectId, etc.)
         if (
           typeof value === 'object' &&
           !Array.isArray(value) &&
           !(value instanceof Date) &&
           !(value instanceof mongoose.Types.ObjectId) &&
-          value.constructor === Object
+          (value.constructor === Object || value.constructor === undefined)
         ) {
           flattenObject(value, newKey, result);
         } else {
@@ -1056,7 +1074,19 @@ exports.update = async (req, res, next) => {
     // - Form data sends nested objects like images[model360][enabled]
     // - File uploads use dot notation like images.princess
     const flattenedData = flattenObject(data);
-    
+
+    // Debug logging for jewelry updates
+    if (indexName === 'jewelry') {
+      console.log('[DEBUG] Original data keys:', Object.keys(data));
+      console.log('[DEBUG] Flattened data keys:', Object.keys(flattenedData));
+      console.log('[DEBUG] Images-related keys in data:', Object.keys(data).filter(k => k.includes('images') || k.includes('Images')));
+      console.log('[DEBUG] Images-related keys in flattened:', Object.keys(flattenedData).filter(k => k.includes('images') || k.includes('Images')));
+      if (data.images) {
+        console.log('[DEBUG] data.images type:', typeof data.images, Array.isArray(data.images) ? 'array' : 'not array');
+        console.log('[DEBUG] data.images value:', JSON.stringify(data.images, null, 2));
+      }
+    }
+
     // Update the document
     const updateOps = { $set: flattenedData };
     if (data.$push) updateOps.$push = data.$push;
