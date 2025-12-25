@@ -976,10 +976,177 @@ exports.update = async (req, res, next) => {
     const currentSchemaImageFields = Schema._imageFields ? Schema._imageFields[indexName] : null;
     const deletePromises = []; // Array to store promises for deleting old blobs
 
-    // Handle file uploads based on schema definition
-    if (req.files && req.files.length > 0 && currentSchemaImageFields) {
+    // Helper function to convert bracket notation to dot notation
+    // e.g., "images[marquise][1]" -> "images.marquise"
+    const bracketToDotNotation = (fieldName) => {
+      // Extract base field path from bracket notation (ignoring array indices)
+      const match = fieldName.match(/^([a-zA-Z_][a-zA-Z0-9_]*)(?:\[([^\]]+)\])?/);
+      if (match && match[2]) {
+        // Has bracket notation, convert to dot notation
+        const parts = fieldName.split(/\[|\]/).filter(Boolean);
+        // Filter out numeric indices and join with dots
+        const pathParts = parts.filter(part => isNaN(parseInt(part)));
+        return pathParts.join('.');
+      }
+      return fieldName;
+    };
+
+    // Helper function to get nested value from object using dot notation
+    const getNestedValue = (obj, path) => {
+      return path.split('.').reduce((current, key) => current && current[key], obj);
+    };
+
+    // Handle file uploads and existing URLs for jewelry images
+    if (indexName === 'jewelry' && currentSchemaImageFields) {
+      console.log('[DEBUG] Processing jewelry image data');
+      
+      // Step 1: Collect all existing URLs from form data (sent as string values)
+      const existingUrlsByField = {};
+      
+      // Check bracket notation keys (images[marquise][0], images[marquise][1], etc.)
+      for (const key of Object.keys(data)) {
+        if (key.startsWith('images[') || key.startsWith('images.')) {
+          const normalizedField = bracketToDotNotation(key);
+          const value = data[key];
+          
+          // Only collect if it's a string URL (not an object)
+          if (typeof value === 'string' && value.startsWith('http')) {
+            if (!existingUrlsByField[normalizedField]) {
+              existingUrlsByField[normalizedField] = [];
+            }
+            existingUrlsByField[normalizedField].push(value);
+            console.log(`[DEBUG] Found existing URL for ${normalizedField}: ${value}`);
+          }
+        }
+      }
+
+      // Also check if data.images exists as a nested object (from some parsers)
+      if (data.images && typeof data.images === 'object') {
+        for (const [shapeName, urls] of Object.entries(data.images)) {
+          if (Array.isArray(urls)) {
+            const normalizedField = `images.${shapeName}`;
+            for (const url of urls) {
+              if (typeof url === 'string' && url.startsWith('http')) {
+                if (!existingUrlsByField[normalizedField]) {
+                  existingUrlsByField[normalizedField] = [];
+                }
+                existingUrlsByField[normalizedField].push(url);
+                console.log(`[DEBUG] Found existing URL from nested data.images.${shapeName}: ${url}`);
+              }
+            }
+          } else if (typeof urls === 'string' && urls.startsWith('http')) {
+            const normalizedField = `images.${shapeName}`;
+            if (!existingUrlsByField[normalizedField]) {
+              existingUrlsByField[normalizedField] = [];
+            }
+            existingUrlsByField[normalizedField].push(urls);
+            console.log(`[DEBUG] Found existing URL from nested data.images.${shapeName}: ${urls}`);
+          }
+        }
+      }
+
+      console.log('[DEBUG] Existing URLs by field:', Object.keys(existingUrlsByField));
+
+      // Step 2: Group uploaded files by normalized field path
+      const filesByField = {};
+      if (req.files && req.files.length > 0) {
+        console.log('[DEBUG] Received files:', req.files.map(f => f.fieldname));
+        
+        for (const file of req.files) {
+          const normalizedField = bracketToDotNotation(file.fieldname);
+          console.log(`[DEBUG] File fieldname: ${file.fieldname} -> normalized: ${normalizedField}`);
+          
+          if (!filesByField[normalizedField]) {
+            filesByField[normalizedField] = [];
+          }
+          filesByField[normalizedField].push(file);
+        }
+      }
+
+      console.log('[DEBUG] Files grouped by field:', Object.keys(filesByField));
+
+      // Step 3: Get all unique image fields to process (from both existing URLs and new files)
+      const allImageFields = new Set([
+        ...Object.keys(existingUrlsByField),
+        ...Object.keys(filesByField)
+      ]);
+
+      console.log('[DEBUG] All image fields to process:', Array.from(allImageFields));
+
       const uploadPromises = [];
-      const uploadedFileMap = {}; // To store the newly uploaded URLs keyed by field name
+      const uploadedFileMap = {};
+
+      // Step 4: Process each field
+      for (const normalizedField of allImageFields) {
+        const fieldType = currentSchemaImageFields[normalizedField];
+        const existingUrls = existingUrlsByField[normalizedField] || [];
+        const files = filesByField[normalizedField] || [];
+
+        console.log(`[DEBUG] Processing ${normalizedField}: type=${fieldType}, existingUrls=${existingUrls.length}, newFiles=${files.length}`);
+
+        if (fieldType === 'multiple') {
+          // Start with existing URLs
+          uploadedFileMap[normalizedField] = [...existingUrls];
+
+          // Upload new files and add to the array
+          for (const file of files) {
+            const promise = uploadToAzureBlob(file.buffer, file.originalname, indexName).then(
+              (imageUrl) => {
+                uploadedFileMap[normalizedField].push(imageUrl);
+                console.log(`[DEBUG] Uploaded new image for ${normalizedField}: ${imageUrl}`);
+              }
+            );
+            uploadPromises.push(promise);
+          }
+        } else if (fieldType === 'single') {
+          if (files.length > 0) {
+            // Single image with new file - delete old if exists
+            const existingUrl = getNestedValue(existingDocument, normalizedField);
+            if (existingUrl && typeof existingUrl === 'string') {
+              deletePromises.push(deleteFromAzureBlob(existingUrl));
+            }
+            const file = files[0];
+            const promise = uploadToAzureBlob(file.buffer, file.originalname, indexName).then(
+              (imageUrl) => {
+                uploadedFileMap[normalizedField] = imageUrl;
+              }
+            );
+            uploadPromises.push(promise);
+          } else if (existingUrls.length > 0) {
+            // No new file, keep existing URL
+            uploadedFileMap[normalizedField] = existingUrls[0];
+          }
+        }
+      }
+
+      await Promise.all(uploadPromises);
+
+      // Step 5: Merge uploaded files into data.images with proper nesting
+      if (!data.images) data.images = {};
+      
+      for (const [fieldPath, urls] of Object.entries(uploadedFileMap)) {
+        const parts = fieldPath.split('.');
+        if (parts.length === 2 && parts[0] === 'images') {
+          // Nested image field like "images.marquise"
+          data.images[parts[1]] = urls;
+          console.log(`[DEBUG] Set data.images.${parts[1]} to`, Array.isArray(urls) ? `[${urls.length} items]` : urls);
+        } else {
+          data[fieldPath] = urls;
+        }
+      }
+
+      // Step 6: Clean up bracket notation keys from data to prevent conflicts
+      for (const key of Object.keys(data)) {
+        if (key.startsWith('images[')) {
+          delete data[key];
+        }
+      }
+
+      console.log('[DEBUG] Final data.images keys:', data.images ? Object.keys(data.images) : 'none');
+    } else if (req.files && req.files.length > 0 && currentSchemaImageFields) {
+      // Standard handling for non-jewelry schemas
+      const uploadPromises = [];
+      const uploadedFileMap = {};
 
       for (const file of req.files) {
         const fieldName = file.fieldname;
