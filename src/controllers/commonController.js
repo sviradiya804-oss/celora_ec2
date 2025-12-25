@@ -1021,8 +1021,44 @@ exports.update = async (req, res, next) => {
       data.updatedBy = req.user.id;
     }
     data.updatedOn = new Date().toISOString();
+
+    // Helper function to flatten nested objects to dot notation
+    // This prevents MongoDB path conflicts when updating nested fields
+    // e.g., { images: { model360: { enabled: false } } } becomes { 'images.model360.enabled': false }
+    const flattenObject = (obj, prefix = '', result = {}) => {
+      for (const key of Object.keys(obj)) {
+        const value = obj[key];
+        const newKey = prefix ? `${prefix}.${key}` : key;
+        
+        // Skip null/undefined values
+        if (value === null || value === undefined) {
+          continue;
+        }
+        
+        // Check if value is a plain object (not array, not Date, not ObjectId, etc.)
+        if (
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          !(value instanceof Date) &&
+          !(value instanceof mongoose.Types.ObjectId) &&
+          value.constructor === Object
+        ) {
+          flattenObject(value, newKey, result);
+        } else {
+          result[newKey] = value;
+        }
+      }
+      return result;
+    };
+
+    // Flatten the data object to prevent MongoDB path conflicts
+    // This is especially important for jewelry updates where:
+    // - Form data sends nested objects like images[model360][enabled]
+    // - File uploads use dot notation like images.princess
+    const flattenedData = flattenObject(data);
+    
     // Update the document
-    const updateOps = { $set: data };
+    const updateOps = { $set: flattenedData };
     if (data.$push) updateOps.$push = data.$push;
 
 
