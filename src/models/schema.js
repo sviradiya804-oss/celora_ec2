@@ -805,8 +805,8 @@ const schemas = {
     subCategory: { type: mongoose.Schema.Types.ObjectId, value: { type: String } },
     // collection: { type: mongoose.Schema.Types.ObjectId, ref: 'Collection' },
     jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Ring', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
-  length:{ type: Number }, 
-    caratWeight:{ type: Number },
+    length: { type: Number },
+    caratWeight: { type: Number },
     sale: {
       saleActive: { type: Boolean, default: false },
       percentage: { type: Number }
@@ -1007,8 +1007,10 @@ const schemas = {
         isSelected: { type: Boolean, default: false },
         stoneShape: { type: String },
         caratSize: { type: String },
+        pricePerCarat: { type: Number },
+        rate: { type: Number },
         weight: { type: Number },
-        stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] } // Specify the type of reference
+        stoneReferenceType: { type: String, enum: ['shapegemstoneLC', 'shapegemstoneDR'] },
       }],
 
       // Accent stones configuration
@@ -1020,6 +1022,8 @@ const schemas = {
         },
         stoneShape: { type: mongoose.Schema.Types.ObjectId, ref: 'shape' },
         caratSize: { type: String },
+        pricePerCarat: { type: Number },
+        rate: { type: Number },
         weight: { type: Number },
         stoneCount: { type: Number },
         stoneType: { type: String },
@@ -1263,9 +1267,9 @@ const schemas = {
       }],
 
       // Additional image types
-      
+
       model: [{ type: String }], // Model wearing images
-      
+
 
       // 360 model support (for future implementation)
       model360: {
@@ -2565,9 +2569,9 @@ const schemas = {
       'images.marquise': 'multiple',
       'images.radiant': 'multiple',
       'images.cushion': 'multiple',
-      'images.heart': 'multiple',     
+      'images.heart': 'multiple',
       'images.model': 'multiple',
-      
+
       // Variation images by metal and color
       'variationImages': 'multiple',
       // Lifestyle and detail images (legacy)
