@@ -283,10 +283,37 @@ exports.insert = async (req, res, next) => {
             uploadOptions
           );
 
-          Object.assign(data, uploadedFileMap);
+          // Convert dot-notation keys to nested objects
+          // e.g., { 'images.round': [...urls] } -> { images: { round: [...urls] } }
+          for (const [key, value] of Object.entries(uploadedFileMap)) {
+            if (key.includes('.')) {
+              const parts = key.split('.');
+              let current = data;
+              for (let i = 0; i < parts.length - 1; i++) {
+                if (!current[parts[i]]) {
+                  current[parts[i]] = {};
+                }
+                current = current[parts[i]];
+              }
+              // Merge with existing array if present
+              const lastKey = parts[parts.length - 1];
+              if (Array.isArray(value)) {
+                if (!current[lastKey]) {
+                  current[lastKey] = [];
+                }
+                current[lastKey] = current[lastKey].concat(value);
+              } else {
+                current[lastKey] = value;
+              }
+              console.log(`[Jewelry Insert] Converted ${key} to nested structure:`, current[lastKey]);
+            } else {
+              data[key] = value;
+            }
+          }
 
           const endTime = Date.now();
           console.log(`Jewelry upload completed: ${req.files.length} files in ${(endTime - startTime) / 1000}s (Full Quality - No Compression)`);
+          console.log(`[Jewelry Insert] Final data.images:`, JSON.stringify(data.images, null, 2));
         } else {
           // Standard upload for other entities
           const uploadPromises = [];
