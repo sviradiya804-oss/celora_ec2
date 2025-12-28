@@ -148,6 +148,26 @@ async function uploadMultipleFilesOptimized(files, containerName, options = {}) 
 }
 
 /**
+ * Normalize field name from bracket notation to dot notation
+ * Converts: images[round][0] -> images.round
+ * Converts: images[model][2] -> images.model
+ * @param {String} fieldName - Original field name with possible bracket notation
+ * @returns {String} - Normalized field name with dot notation
+ */
+function normalizeFieldName(fieldName) {
+  // Match patterns like: images[round][0], images[model][1], etc.
+  // We want to extract: images.round, images.model, etc.
+  const bracketMatch = fieldName.match(/^([a-zA-Z]+)\[([a-zA-Z]+)\](?:\[\d+\])?$/);
+  if (bracketMatch) {
+    // Convert images[round][0] -> images.round
+    return `${bracketMatch[1]}.${bracketMatch[2]}`;
+  }
+  
+  // Return original if no bracket notation found
+  return fieldName;
+}
+
+/**
  * Upload files organized by field names (for jewelry with multiple image types)
  * NO COMPRESSION - maintains original quality
  * @param {Array} files - Array of multer file objects
@@ -176,28 +196,37 @@ async function uploadFilesByFieldName(files, fieldMapping, containerName, option
     } : {}
   };
 
+  console.log(`[uploadFilesByFieldName] Processing ${files.length} files...`);
+  console.log(`[uploadFilesByFieldName] Field mapping keys:`, Object.keys(fieldMapping));
+
   for (const file of files) {
-    const fieldName = file.fieldname;
-    const fieldType = fieldMapping[fieldName];
+    const originalFieldName = file.fieldname;
+    // Normalize bracket notation to dot notation for matching
+    const normalizedFieldName = normalizeFieldName(originalFieldName);
+    const fieldType = fieldMapping[normalizedFieldName];
+
+    console.log(`[uploadFilesByFieldName] File: ${originalFieldName} -> Normalized: ${normalizedFieldName} -> Type: ${fieldType || 'NOT FOUND'}`);
 
     if (!fieldType) {
-      console.warn(`Unknown field "${fieldName}" - skipping upload`);
+      console.warn(`Unknown field "${originalFieldName}" (normalized: "${normalizedFieldName}") - skipping upload`);
       continue;
     }
 
     const promise = processAndUploadFile(file, containerName, uploadOptions)
       .then((imageUrl) => {
+        // Use normalized field name for storing in the map
         if (fieldType === 'single') {
-          uploadedFileMap[fieldName] = imageUrl;
+          uploadedFileMap[normalizedFieldName] = imageUrl;
         } else if (fieldType === 'multiple') {
-          if (!uploadedFileMap[fieldName]) {
-            uploadedFileMap[fieldName] = [];
+          if (!uploadedFileMap[normalizedFieldName]) {
+            uploadedFileMap[normalizedFieldName] = [];
           }
-          uploadedFileMap[fieldName].push(imageUrl);
+          uploadedFileMap[normalizedFieldName].push(imageUrl);
         }
+        console.log(`[uploadFilesByFieldName] Uploaded ${originalFieldName} -> ${imageUrl}`);
       })
       .catch((error) => {
-        console.error(`Failed to upload ${fieldName}:`, error);
+        console.error(`Failed to upload ${originalFieldName}:`, error);
       });
 
     uploadPromises.push(promise);
@@ -205,6 +234,8 @@ async function uploadFilesByFieldName(files, fieldMapping, containerName, option
 
   // Process all uploads in parallel
   await Promise.all(uploadPromises);
+
+  console.log(`[uploadFilesByFieldName] Final uploadedFileMap:`, JSON.stringify(uploadedFileMap, null, 2));
 
   return uploadedFileMap;
 }
