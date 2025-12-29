@@ -1112,6 +1112,7 @@ const schemas = {
       selectedDiamonds: [{
         group: { type: String },
         size: { type: String },
+        color: { type: String },
         caratWeight: { type: Number },
         costNatural: { type: Number },
         costLab: { type: Number },
