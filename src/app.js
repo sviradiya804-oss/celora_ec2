@@ -41,6 +41,8 @@ const rbacRoutes = require('./routes/rbacRoutes');
 const roleManagementRoutes = require('./routes/roleManagementRoutes');
 const userPermissionRoutes = require('./routes/userPermissionRoutes');
 const currencyRoutes = require('./routes/currencyRoutes');
+const userProfileRoutes = require('./routes/userProfileRoutes');
+
 
 // Currency conversion middlewares
 const { resolveCurrency } = require('./middlewares/currencyMiddleware');
@@ -159,6 +161,7 @@ const groupPermissionRoutes = require('./routes/groupPermissionRoutes');
 app.use('/api/permissions', groupPermissionRoutes);
 app.use('/api/role-management', roleManagementRoutes);
 app.use('/api/user-permissions', userPermissionRoutes);
+app.use('/api/user-profile', userProfileRoutes);
 
 app.use('/api', require('./routes/route'));
 
