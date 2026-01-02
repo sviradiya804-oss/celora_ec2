@@ -7,7 +7,8 @@ const generateToken = (user) => {
     role: user.role?._id || user.role,
     roleName: user.role?.name || 'UNKNOWN',
     permissions: user.permissions || [],
-    permissionsSource: user.permissionsSource || 'role'
+    permissionsSource: user.permissionsSource || 'role',
+    tokenVersion: user.tokenVersion || 0
   };
 
   return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });

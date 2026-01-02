@@ -15,7 +15,7 @@ const methodToActionMap = {
 
 exports.protect = async (req, res, next) => {
   const action = methodToActionMap[req.method];
-  
+
   // Extract resource from params or from URL path
   let resource = req.params.indexName;
   if (!resource) {
@@ -43,6 +43,15 @@ exports.protect = async (req, res, next) => {
 
       if (!req.user) {
         return res.status(401).json({ message: 'User not found' });
+      }
+
+      // Check if token version matches the user's current token version
+      // Use || 0 to handle cases where tokenVersion might be undefined (legacy tokens/users)
+      const tokenVersion = decoded.tokenVersion || 0;
+      const userTokenVersion = req.user.tokenVersion || 0;
+
+      if (tokenVersion !== userTokenVersion) {
+        return res.status(401).json({ message: 'Unauthorized: Password changed, please login again' });
       }
 
       return next();

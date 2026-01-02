@@ -8,12 +8,12 @@ const userSchema = new mongoose.Schema(
     email: { type: String, required: true, unique: true },
     password: { type: String, required: true, select: false }, // never return password in queries
     phone: { type: String }, // Add phone field for checkout
-    contact : { type: String }, // Add contact field for checkout
+    contact: { type: String }, // Add contact field for checkout
     role: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Role',
       required: true,
-      default: function() {
+      default: function () {
         // Return the ObjectId of the GUEST role here
         // Example:
         return mongoose.Types.ObjectId('685ce3fd190d618f235dfb6c'); // default to GUEST role
@@ -54,18 +54,18 @@ const userSchema = new mongoose.Schema(
     },
 
     // Currency Preferences
-    preferredCurrency: { 
-      type: String, 
+    preferredCurrency: {
+      type: String,
       default: 'USD',
       uppercase: true
     },
-    preferredCountry: { 
+    preferredCountry: {
       type: String,
       default: 'United States'
     },
-    exchangeRate: { 
-      type: mongoose.Schema.Types.ObjectId, 
-      ref: 'exchangerate' 
+    exchangeRate: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'exchangerate'
     }, // Reference to user's preferred exchange rate
 
     // Reset password fields (moved inside schema definition)
@@ -73,6 +73,7 @@ const userSchema = new mongoose.Schema(
     resetPasswordExpire: { type: Date },
     isActive: { type: Boolean, default: true },
     isVerified: { type: Boolean, default: false }, // for email verification
+    tokenVersion: { type: Number, default: 0 }, // Track token version for invalidation
   },
   { timestamps: true }
 );
@@ -101,4 +102,4 @@ userSchema.methods.getResetPasswordToken = function () {
   return resetToken;
 };
 
-module.exports = mongoose.models.User ||mongoose.model('User', userSchema);
+module.exports = mongoose.models.User || mongoose.model('User', userSchema);

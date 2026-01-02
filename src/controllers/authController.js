@@ -44,8 +44,8 @@ exports.register = async (req, res, next) => {
     const userResponse = user.toObject();
     delete userResponse.password;
 
-    res.status(201).json({ 
-      user: userResponse, 
+    res.status(201).json({
+      user: userResponse,
       token,
       permissions: user.permissions,
       permissionsSource: user.permissionsSource
@@ -81,7 +81,8 @@ exports.resetPassword = async (req, res) => {
       $unset: {
         resetPasswordToken: '',
         resetPasswordExpire: ''
-      }
+      },
+      $inc: { tokenVersion: 1 }
     }
   );
 
@@ -104,10 +105,10 @@ exports.login = async (req, res, next) => {
     // Calculate effective permissions by combining role and individual permissions
     const rolePermissions = user.role?.permissions || [];
     const individualPermissions = user.permissions || [];
-    
+
     // Create a map to merge permissions by resource
     const permissionMap = new Map();
-    
+
     // Add role permissions first
     rolePermissions.forEach(perm => {
       permissionMap.set(perm.resource, {
@@ -117,7 +118,7 @@ exports.login = async (req, res, next) => {
         source: 'role'
       });
     });
-    
+
     // Add/merge individual permissions (they override role permissions for same resource)
     individualPermissions.forEach(perm => {
       if (permissionMap.has(perm.resource)) {
@@ -139,9 +140,9 @@ exports.login = async (req, res, next) => {
         });
       }
     });
-    
+
     const effectivePermissions = Array.from(permissionMap.values());
-    
+
     // Create a user object with effective permissions for token generation
     const userForToken = {
       ...user.toObject(),
@@ -156,11 +157,11 @@ exports.login = async (req, res, next) => {
     const userResponse = user.toObject();
     delete userResponse.password;
 
-    res.status(200).json({ 
+    res.status(200).json({
       success: true,
       message: 'Login successful',
       data: {
-        user: userResponse, 
+        user: userResponse,
         token,
         permissions: user.permissions || [],
         effectivePermissions: effectivePermissions,
@@ -328,6 +329,7 @@ exports.updatePasswordByAdmin = asyncHandler(async (req, res) => {
 
   // Update password (will be auto-hashed by pre-save middleware)
   user.password = password;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
   await user.save();
 
   res.status(200).json({
@@ -355,7 +357,7 @@ exports.updatePasswordByAdmin = asyncHandler(async (req, res) => {
  */
 exports.adminLogin = async (req, res, next) => {
   const { email, password } = req.body;
-  
+
   try {
     // Find user and populate role information
     const user = await User.findOne({ email })
@@ -369,7 +371,7 @@ exports.adminLogin = async (req, res, next) => {
     // Check if user has admin role
     const adminRoles = ['SUPERADMIN', 'ADMIN', 'GHB Admin'];
     const isAdmin = user.role && (
-      adminRoles.includes(user.role.name) || 
+      adminRoles.includes(user.role.name) ||
       adminRoles.some(adminRole => user.role.name.toLowerCase().includes(adminRole.toLowerCase()))
     );
 
@@ -380,9 +382,9 @@ exports.adminLogin = async (req, res, next) => {
     // Calculate effective permissions
     const rolePermissions = user.role?.permissions || [];
     const individualPermissions = user.permissions || [];
-    
+
     const permissionMap = new Map();
-    
+
     rolePermissions.forEach(perm => {
       permissionMap.set(perm.resource, {
         resource: perm.resource,
@@ -391,7 +393,7 @@ exports.adminLogin = async (req, res, next) => {
         source: 'role'
       });
     });
-    
+
     individualPermissions.forEach(perm => {
       if (permissionMap.has(perm.resource)) {
         const existing = permissionMap.get(perm.resource);
@@ -411,9 +413,9 @@ exports.adminLogin = async (req, res, next) => {
         });
       }
     });
-    
+
     const effectivePermissions = Array.from(permissionMap.values());
-    
+
     const userForToken = {
       ...user.toObject(),
       permissions: effectivePermissions,
@@ -425,11 +427,11 @@ exports.adminLogin = async (req, res, next) => {
     const userResponse = user.toObject();
     delete userResponse.password;
 
-    res.status(200).json({ 
+    res.status(200).json({
       success: true,
       message: 'Admin login successful',
       data: {
-        user: userResponse, 
+        user: userResponse,
         token,
         permissions: user.permissions || [],
         effectivePermissions: effectivePermissions,

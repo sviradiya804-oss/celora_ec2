@@ -44,9 +44,13 @@ router.get(
       }
 
       console.log('✅ Google OAuth callback successful for user:', req.user.email);
-      
+
       const token = jwt.sign(
-        { id: req.user._id, email: req.user.email },
+        {
+          id: req.user._id,
+          email: req.user.email,
+          tokenVersion: req.user.tokenVersion || 0
+        },
         process.env.JWT_SECRET,
         { expiresIn: '7d' }
       );
