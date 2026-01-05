@@ -54,6 +54,9 @@ router.get('/profile', protect, async (req, res) => {
                 shippingAddress: user.shippingAddress || null,
                 preferredCurrency: user.preferredCurrency || 'USD',
                 preferredCountry: user.preferredCountry || 'United States',
+                dateOfBirth: user.dateOfBirth,
+                gender: user.gender,
+                dateOfAnniversary: user.dateOfAnniversary,
                 hasStripeCustomer: !!user.stripeCustomerId,
                 createdAt: user.createdAt,
                 updatedAt: user.updatedAt
@@ -77,7 +80,27 @@ router.get('/profile', protect, async (req, res) => {
 router.put('/profile', protect, async (req, res) => {
     try {
         const userId = req.user._id;
-        const { name, phone, contact, preferredCurrency, preferredCountry } = req.body;
+        const {
+            name,
+            phone,
+            contact,
+            preferredCurrency,
+            preferredCountry,
+            dateOfBirth,
+            gender,
+            dateOfAnniversary
+        } = req.body;
+
+        // Helper to parse DD-MM-YYYY to Date object
+        const parseDate = (dateStr) => {
+            if (!dateStr) return undefined;
+            // Check if matches DD-MM-YYYY
+            if (/^\d{2}-\d{2}-\d{4}$/.test(dateStr)) {
+                const [day, month, year] = dateStr.split('-');
+                return new Date(`${year}-${month}-${day}`);
+            }
+            return dateStr; // Let Mongoose handle other formats (ISO, etc.)
+        };
 
         const updateData = {};
         if (name) updateData.name = name;
@@ -85,6 +108,11 @@ router.put('/profile', protect, async (req, res) => {
         if (contact) updateData.contact = contact;
         if (preferredCurrency) updateData.preferredCurrency = preferredCurrency;
         if (preferredCountry) updateData.preferredCountry = preferredCountry;
+
+        // Add new fields
+        if (dateOfBirth) updateData.dateOfBirth = parseDate(dateOfBirth);
+        if (gender) updateData.gender = gender;
+        if (dateOfAnniversary) updateData.dateOfAnniversary = parseDate(dateOfAnniversary);
 
         const updatedUser = await User.findByIdAndUpdate(
             userId,
@@ -109,7 +137,10 @@ router.put('/profile', protect, async (req, res) => {
                 phone: updatedUser.phone,
                 contact: updatedUser.contact,
                 preferredCurrency: updatedUser.preferredCurrency,
-                preferredCountry: updatedUser.preferredCountry
+                preferredCountry: updatedUser.preferredCountry,
+                dateOfBirth: updatedUser.dateOfBirth,
+                gender: updatedUser.gender,
+                dateOfAnniversary: updatedUser.dateOfAnniversary
             }
         });
     } catch (error) {
