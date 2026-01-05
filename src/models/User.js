@@ -43,7 +43,9 @@ const userSchema = new mongoose.Schema(
       city: { type: String },
       state: { type: String },
       postal_code: { type: String },
-      country: { type: String, default: 'US' }
+      country: { type: String, default: 'US' },
+      phone: { type: String }, 
+      email: { type: String, }
     },
 
     // Shipping Address
@@ -53,7 +55,9 @@ const userSchema = new mongoose.Schema(
       city: { type: String },
       state: { type: String },
       postal_code: { type: String },
-      country: { type: String, default: 'US' }
+      country: { type: String, default: 'US' },
+      phone: { type: String }, 
+      email: { type: String, }
     },
 
     // Currency Preferences
