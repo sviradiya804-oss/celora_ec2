@@ -9,6 +9,9 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false }, // never return password in queries
     phone: { type: String }, // Add phone field for checkout
     contact: { type: String }, // Add contact field for checkout
+    dateOfBirth: { type: Date },
+    gender: { type: String },
+    dateOfAnniversary: { type: Date },
     role: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Role',
