@@ -9,6 +9,10 @@ require("dotenv").config();
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
+// Payment redirect URLs
+const PAYMENT_SUCCESS_URL = process.env.PAYMENT_SUCCESS_URL || 'https://celorajewelry.com/payment-success/thankyou';
+const PAYMENT_CANCEL_URL = process.env.PAYMENT_CANCEL_URL || 'https://celorajewelry.com/payment-cancel';
+
 // Create schemas and models using your schema definitions
 const cartSchema = new mongoose.Schema(Schema.cart);
 const orderSchema = new mongoose.Schema(Schema.order);
@@ -110,10 +114,10 @@ async function validateCouponForCart(coupon, cart, ProductModel) {
           cartCategories.add(product.category);
         }
       }
-      
+
       const couponCategories = coupon.selectedCategory.map(cat => cat.categoryName);
       const hasMatchingCategory = couponCategories.some(cat => cartCategories.has(cat));
-      
+
       if (!hasMatchingCategory) {
         return { valid: false, reason: 'No matching categories in cart' };
       }
@@ -123,9 +127,9 @@ async function validateCouponForCart(coupon, cart, ProductModel) {
     if (coupon.productWise && coupon.selectedProducts && coupon.selectedProducts.length > 0) {
       const cartProductIds = cart.items.map(item => item.productId.toString());
       const couponProductIds = coupon.selectedProducts.map(prod => prod.productObjectId.toString());
-      
+
       const hasMatchingProduct = couponProductIds.some(prodId => cartProductIds.includes(prodId));
-      
+
       if (!hasMatchingProduct) {
         return { valid: false, reason: 'No matching products in cart' };
       }
@@ -141,18 +145,18 @@ async function validateCouponForCart(coupon, cart, ProductModel) {
 // Helper function to calculate product price based on selected variations
 function calculateProductPrice(product, selectedOptions) {
   let finalPrice = 0;
-  
+
   // 1. Try to get price from selectedOptions if provided
   if (selectedOptions?.metaldetail) {
     const selectedMetalId = selectedOptions.metaldetail;
-    
+
     // Check product.pricing.metalPricing structure (preferred)
     if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
       const pricingEntry = product.pricing.metalPricing.find(p => {
         const metalId = p.metal?.id || p.metal;
         return metalId && metalId.toString() === selectedMetalId.toString();
       });
-      
+
       if (pricingEntry && pricingEntry.finalPrice) {
         // Prefer natural price, fallback to lab
         finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab;
@@ -162,13 +166,13 @@ function calculateProductPrice(product, selectedOptions) {
         }
       }
     }
-    
+
     // Check availableMetals array
     if (product.availableMetals && product.availableMetals.length > 0) {
-      const selectedMetal = product.availableMetals.find(m => 
+      const selectedMetal = product.availableMetals.find(m =>
         m.metal && m.metal.toString() === selectedMetalId.toString()
       );
-      
+
       if (selectedMetal && selectedMetal.price) {
         finalPrice = selectedMetal.price;
         console.log(`Price from availableMetals: $${finalPrice} for metal: ${selectedMetalId}`);
@@ -176,7 +180,7 @@ function calculateProductPrice(product, selectedOptions) {
       }
     }
   }
-  
+
   // 2. Try first available pricing entry
   if ((!finalPrice || finalPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
     const first = product.pricing.metalPricing[0];
@@ -186,14 +190,14 @@ function calculateProductPrice(product, selectedOptions) {
       return finalPrice;
     }
   }
-  
+
   // 3. Fallback to product.price
   if ((!finalPrice || finalPrice <= 0) && product.price) {
     finalPrice = product.price;
     console.log(`Price from product.price: $${finalPrice}`);
     return finalPrice;
   }
-  
+
   console.warn(`No valid price found for product ${product._id}`);
   return 0;
 }
@@ -201,23 +205,23 @@ function calculateProductPrice(product, selectedOptions) {
 // Helper function to build detailed product description
 function buildProductDescription(product, item) {
   let description = [];
-  
+
   if (product.description) {
     description.push(product.description.substring(0, 100));
   }
-  
+
   if (item.selectedVariant && item.selectedVariant !== 'Standard') {
     description.push(`Variant: ${item.selectedVariant}`);
   }
-  
+
   if (product.category) {
     description.push(`Category: ${product.category}`);
   }
-  
+
   if (product.material) {
     description.push(`Material: ${product.material}`);
   }
-  
+
   return description.join(' | ');
 }
 
@@ -225,10 +229,10 @@ function buildProductDescription(product, item) {
 router.post("/add", async (req, res) => {
   try {
     let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
-    
+
     // Accept both 'productId' and '_id' parameter names for flexibility
     productId = productId || _id;
-    
+
     console.log("Received productId:", productId);
 
     if (!productId) {
@@ -248,7 +252,7 @@ router.post("/add", async (req, res) => {
         const token = authHeader.split(' ')[1]; // Assuming Bearer token format
         try {
           const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    
+
           userId = decoded.id;
         } catch (err) {
           return res.status(401).json({ error: "Invalid or expired token" });
@@ -264,16 +268,16 @@ router.post("/add", async (req, res) => {
       sessionId = require('uuid').v4();
     }
 
-  // Determine the model to use based on productType
-  const ProductModel = Jewelry;
-  console.log("Finding product by id:", productId);
-  
-  // Find product using the Jewelry model (only jewelry products can be added to cart)
-  const product = await ProductModel.findById(productId);
-  console.log("Product result:", product ? product._id : null);
+    // Determine the model to use based on productType
+    const ProductModel = Jewelry;
+    console.log("Finding product by id:", productId);
+
+    // Find product using the Jewelry model (only jewelry products can be added to cart)
+    const product = await ProductModel.findById(productId);
+    console.log("Product result:", product ? product._id : null);
 
     if (!product) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         error: "Product not found in Jewelry collection",
         message: "The specified product ID does not exist in the Jewelry collection. Please provide a valid jewelry product _id."
       });
@@ -281,7 +285,7 @@ router.post("/add", async (req, res) => {
 
     // Calculate the correct price based on selected variations
     const calculatedPrice = price || calculateProductPrice(product, selectedOptions);
-    
+
     console.log("Product pricing info:", {
       productId: product._id,
       providedPrice: price,
@@ -328,7 +332,7 @@ router.post("/add", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
         pendingCheckout: true,
         checkoutSessionId: cart.pendingCheckoutSessionId
@@ -337,7 +341,7 @@ router.post("/add", async (req, res) => {
 
     // Check if item already exists in cart - merge duplicate items
     const existingItem = cart.items.find(item => item.productId.toString() === productId);
-    
+
     if (existingItem) {
       // If item already exists, increase quantity instead of adding new item
       existingItem.quantity += quantity;
@@ -346,7 +350,7 @@ router.post("/add", async (req, res) => {
       }
       // Update price with calculated price
       existingItem.priceAtTime = calculatedPrice;
-      
+
       console.log(`Updated existing cart item: quantity=${existingItem.quantity}, price=${calculatedPrice}`);
     } else {
       // Add new item to cart with calculated price
@@ -357,25 +361,25 @@ router.post("/add", async (req, res) => {
         engravingOptions, // Add engraving options to the new item
         priceAtTime: calculatedPrice
       });
-      
+
       console.log(`Added new cart item: quantity=${quantity}, price=${calculatedPrice}`);
     }
 
     cart.updatedOn = new Date();
-      await cart.save();
-      // Reload cart from DB to ensure latest data
-      const freshCart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
-      const cartSummary = await calculateCartSummary(freshCart);
-      res.json({ 
-        success: true,
-        message: "Item added to cart", 
-        sessionId, // Include sessionId in the response
-        totalItems: cartSummary.totalItems, // Total quantity of all items at root level
-        cart: {
-          ...freshCart.toObject(),
-          summary: cartSummary
-        }
-      });
+    await cart.save();
+    // Reload cart from DB to ensure latest data
+    const freshCart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    const cartSummary = await calculateCartSummary(freshCart);
+    res.json({
+      success: true,
+      message: "Item added to cart",
+      sessionId, // Include sessionId in the response
+      totalItems: cartSummary.totalItems, // Total quantity of all items at root level
+      cart: {
+        ...freshCart.toObject(),
+        summary: cartSummary
+      }
+    });
   } catch (err) {
     console.error("Cart add error:", err);
     if (err.name === 'ValidationError') {
@@ -392,7 +396,7 @@ router.post("/add", async (req, res) => {
 async function calculateCartSummary(cart) {
   let subtotal = 0;
   let totalItems = 0; // Sum of all quantities
-  
+
   for (const item of cart.items) {
     // First try to use priceAtTime if available
     if (item.priceAtTime) {
@@ -408,12 +412,12 @@ async function calculateCartSummary(cart) {
       }
     }
   }
-  
+
   let discountAmount = 0;
   if (cart.coupon && cart.coupon.code) {
-    const coupon = await Coupon.findOne({ 
-      couponCode: cart.coupon.code, 
-      isActive: true 
+    const coupon = await Coupon.findOne({
+      couponCode: cart.coupon.code,
+      isActive: true
     });
 
     if (coupon) {
@@ -426,7 +430,7 @@ async function calculateCartSummary(cart) {
   }
 
   const total = Math.max(0, subtotal - discountAmount);
-  
+
   return {
     subtotal,
     discountAmount,
@@ -447,7 +451,7 @@ router.put("/update", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
         pendingCheckout: true,
         checkoutSessionId: cart.pendingCheckoutSessionId
@@ -491,7 +495,7 @@ router.delete("/remove/:productId", async (req, res) => {
 
     // Find and remove the item
     const itemIndex = cart.items.findIndex(item => item.productId.toString() === productId);
-    
+
     if (itemIndex === -1) {
       return res.status(404).json({ error: "Item not found in cart" });
     }
@@ -501,11 +505,11 @@ router.delete("/remove/:productId", async (req, res) => {
     cart.updatedOn = new Date();
     await cart.save();
 
-    res.json({ 
+    res.json({
       success: true,
-      message: "Item removed from cart", 
+      message: "Item removed from cart",
       cart,
-      removedProductId: productId 
+      removedProductId: productId
     });
   } catch (err) {
     console.error("Remove from cart error:", err);
@@ -520,8 +524,8 @@ router.delete("/clear", async (req, res) => {
 
     // At least one identifier is required
     if (!sessionId && !userId) {
-      return res.status(400).json({ 
-        error: "At least one of sessionId or userId is required" 
+      return res.status(400).json({
+        error: "At least one of sessionId or userId is required"
       });
     }
 
@@ -531,9 +535,9 @@ router.delete("/clear", async (req, res) => {
     if (userId) query.userId = userId;
 
     const cart = await Cart.findOne(query);
-    
+
     if (!cart) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         error: "Cart not found",
         message: "No active cart found for the provided identifiers"
       });
@@ -555,9 +559,9 @@ router.delete("/clear", async (req, res) => {
     cart.updatedOn = new Date();
     await cart.save();
 
-    res.json({ 
+    res.json({
       success: true,
-      message: "Cart cleared successfully", 
+      message: "Cart cleared successfully",
       ...cartInfo,
       cart: {
         _id: cart._id,
@@ -575,9 +579,9 @@ router.delete("/clear", async (req, res) => {
     });
   } catch (err) {
     console.error("Clear cart error:", err);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Internal server error",
-      message: err.message 
+      message: err.message
     });
   }
 });
@@ -592,33 +596,33 @@ router.post("/clear-by-user", async (req, res) => {
     }
 
     const cart = await Cart.findOne({ userId, isCheckedOut: false });
-    
+
     if (!cart) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         error: "Cart not found",
         message: "No active cart found for this user"
       });
     }
 
     const itemsCleared = cart.items.length;
-    
+
     cart.items = [];
     cart.coupon = undefined;
     cart.pendingCheckoutSessionId = undefined;
     cart.updatedOn = new Date();
     await cart.save();
 
-    res.json({ 
+    res.json({
       success: true,
-      message: "Cart cleared successfully", 
+      message: "Cart cleared successfully",
       itemsCleared,
       userId: cart.userId
     });
   } catch (err) {
     console.error("Clear cart by user error:", err);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Internal server error",
-      message: err.message 
+      message: err.message
     });
   }
 });
@@ -645,7 +649,7 @@ router.get("/:userId", async (req, res) => {
     });
 
     if (!cart) {
-      return res.json({ 
+      return res.json({
         success: true,
         totalItems: 0, // No items in empty cart
         cart: {
@@ -653,7 +657,7 @@ router.get("/:userId", async (req, res) => {
           coupon: null,
           total: 0
         },
-        message: "Cart is empty" 
+        message: "Cart is empty"
       });
     }
 
@@ -687,9 +691,9 @@ router.get("/:userId", async (req, res) => {
     // Calculate discount if coupon applied
     let discountAmount = 0;
     if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({ 
-        couponCode: cart.coupon.code, 
-        isActive: true 
+      const coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
       });
 
       if (coupon) {
@@ -703,7 +707,7 @@ router.get("/:userId", async (req, res) => {
 
     const total = Math.max(0, subtotal - discountAmount);
 
-    res.json({ 
+    res.json({
       success: true,
       totalItems, // Total quantity at root level
       cart: {
@@ -747,7 +751,7 @@ router.get("/session/:sessionId", async (req, res) => {
     });
 
     if (!cart) {
-      return res.json({ 
+      return res.json({
         success: true,
         totalItems: 0, // No items in empty cart
         cart: {
@@ -755,14 +759,14 @@ router.get("/session/:sessionId", async (req, res) => {
           coupon: null,
           total: 0
         },
-        message: "Cart is empty" 
+        message: "Cart is empty"
       });
     }
 
     // Calculate cart summary
     const summary = await calculateCartSummary(cart);
 
-    res.json({ 
+    res.json({
       success: true,
       totalItems: summary.totalItems, // Total quantity at root level
       cart: {
@@ -780,11 +784,11 @@ router.get("/session/:sessionId", async (req, res) => {
 router.post("/apply-coupon", async (req, res) => {
   try {
     const { sessionId, userId, code } = req.body;
-    
+
     if (!code) {
       return res.status(400).json({ error: "Coupon code is required" });
     }
-    
+
     // Use your schema for coupon
     const coupon = await Coupon.findOne({ couponCode: code, isActive: true });
 
@@ -807,7 +811,7 @@ router.post("/apply-coupon", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         error: "Cart is currently in checkout. Please complete or cancel your current checkout before applying coupons.",
         pendingCheckout: true,
         checkoutSessionId: cart.pendingCheckoutSessionId
@@ -832,8 +836,8 @@ router.post("/apply-coupon", async (req, res) => {
       // Check coupon type specificity (category takes priority over product if both are set)
       if (coupon.categoryWise && coupon.selectedCategory && coupon.selectedCategory.length > 0) {
         // Category-specific coupon
-        const isEligibleCategory = coupon.selectedCategory.some(cat => 
-          cat.categoryName && product.category && 
+        const isEligibleCategory = coupon.selectedCategory.some(cat =>
+          cat.categoryName && product.category &&
           product.category.toLowerCase().trim() === cat.categoryName.toLowerCase().trim()
         );
         if (isEligibleCategory) {
@@ -841,7 +845,7 @@ router.post("/apply-coupon", async (req, res) => {
         }
       } else if (coupon.productWise && coupon.selectedProducts && coupon.selectedProducts.length > 0) {
         // Product-specific coupon
-        const isEligibleProduct = coupon.selectedProducts.some(prod => 
+        const isEligibleProduct = coupon.selectedProducts.some(prod =>
           prod.productObjectId && prod.productObjectId.toString() === product._id.toString()
         );
         if (isEligibleProduct) {
@@ -871,10 +875,10 @@ router.post("/apply-coupon", async (req, res) => {
     // Check minimum amount requirement (based on eligible items for specific coupons, or cart total for general)
     const amountToCheck = (coupon.categoryWise || coupon.productWise) ? eligibleTotal : cartTotal;
     if (coupon.minimumAmount && amountToCheck < coupon.minimumAmount) {
-      const couponType = coupon.categoryWise ? 'category-specific' : 
-                        coupon.productWise ? 'product-specific' : 'general';
-      return res.status(400).json({ 
-        error: `Minimum order amount of $${coupon.minimumAmount} required for this ${couponType} coupon. Current eligible amount: $${amountToCheck.toFixed(2)}` 
+      const couponType = coupon.categoryWise ? 'category-specific' :
+        coupon.productWise ? 'product-specific' : 'general';
+      return res.status(400).json({
+        error: `Minimum order amount of $${coupon.minimumAmount} required for this ${couponType} coupon. Current eligible amount: $${amountToCheck.toFixed(2)}`
       });
     }
 
@@ -905,16 +909,16 @@ router.post("/apply-coupon", async (req, res) => {
       discountAmount: discountAmount,
       couponId: coupon._id,
       eligibleTotal: eligibleTotal,
-      appliedTo: coupon.categoryWise ? 'category' : 
-                 coupon.productWise ? 'product' : 'cart'
+      appliedTo: coupon.categoryWise ? 'category' :
+        coupon.productWise ? 'product' : 'cart'
     };
-    
+
     cart.updatedOn = new Date();
     await cart.save();
 
-    res.json({ 
+    res.json({
       success: true,
-      message: "Coupon applied successfully", 
+      message: "Coupon applied successfully",
       coupon: {
         code: coupon.couponCode,
         discountType: coupon.discountType,
@@ -945,19 +949,19 @@ router.post("/auto-apply-coupons", async (req, res) => {
 
     // Skip if cart already has a coupon
     if (cart.coupon && cart.coupon.code) {
-      return res.json({ 
+      return res.json({
         message: "Cart already has a coupon applied",
-        currentCoupon: cart.coupon 
+        currentCoupon: cart.coupon
       });
     }
 
     // Get all active category-wise coupons
-    const categoryCoupons = await Coupon.find({ 
-      isActive: true, 
+    const categoryCoupons = await Coupon.find({
+      isActive: true,
       categoryWise: true,
       $or: [
         { 'dateRange.start': { $exists: false } },
-        { 
+        {
           'dateRange.start': { $lte: new Date() },
           'dateRange.end': { $gte: new Date() }
         }
@@ -1051,9 +1055,9 @@ router.post("/remove-coupon", async (req, res) => {
     cart.updatedOn = new Date();
     await cart.save();
 
-    res.json({ 
+    res.json({
       success: true,
-      message: "Coupon removed successfully" 
+      message: "Coupon removed successfully"
     });
   } catch (err) {
     console.error("Remove coupon error:", err);
@@ -1064,12 +1068,12 @@ router.post("/remove-coupon", async (req, res) => {
 // Update customer information for faster checkout
 router.post("/update-customer-info", async (req, res) => {
   try {
-    const { 
-      userId, 
-      phone, 
-      billingAddress, 
-      shippingAddress, 
-      sameAsShipping = false 
+    const {
+      userId,
+      phone,
+      billingAddress,
+      shippingAddress,
+      sameAsShipping = false
     } = req.body;
 
     if (!userId) {
@@ -1077,19 +1081,19 @@ router.post("/update-customer-info", async (req, res) => {
     }
 
     const updateData = {};
-    
+
     if (phone) updateData.phone = phone;
     if (billingAddress) updateData.billingAddress = billingAddress;
     if (shippingAddress) updateData.shippingAddress = shippingAddress;
-    
+
     // If same as shipping is true, copy shipping to billing
     if (sameAsShipping && shippingAddress) {
       updateData.billingAddress = shippingAddress;
     }
 
     const updatedUser = await User.findByIdAndUpdate(
-      userId, 
-      updateData, 
+      userId,
+      updateData,
       { new: true, runValidators: true }
     ).select('-password -resetPasswordToken');
 
@@ -1146,7 +1150,7 @@ router.post("/checkout", async (req, res) => {
       return res.status(400).json({ error: "SessionId and userId are required" });
     }
     console.log(userId, sessionId);
-    
+
     // Parse shipping details if provided
     let parsedShippingDetails = null;
     if (shippingDetails) {
@@ -1163,10 +1167,10 @@ router.post("/checkout", async (req, res) => {
     }
 
     // Find cart and populate customer data
-    const cart = await Cart.findOne({ 
-      sessionId, 
-      userId, 
-      isCheckedOut: false 
+    const cart = await Cart.findOne({
+      sessionId,
+      userId,
+      isCheckedOut: false
     });
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
@@ -1194,12 +1198,12 @@ router.post("/checkout", async (req, res) => {
     if (!cart.items || cart.items.length === 0) {
       return res.status(400).json({ error: "Cart is empty" });
     }
-    
+
     // Get user data for pre-filling Stripe checkout
     const customer = await User.findById(userId);
     console.log("Finding customer with userId:", userId);
     console.log("Customer data for checkout:", customer);
-    
+
     // Log initial cart state
     console.log(`\n=== INITIAL CART STATE ===`);
     console.log(`Cart ID: ${cart._id}`);
@@ -1209,12 +1213,12 @@ router.post("/checkout", async (req, res) => {
       console.log(`Coupon details:`, cart.coupon);
     }
     console.log(`=== END INITIAL CART STATE ===\n`);
-    
+
     // Auto-apply category coupons if no coupon is applied
     if (!cart.coupon || !cart.coupon.code) {
       console.log("No coupon applied, checking for auto-apply...");
       await autoApplyCategoryCoupons(cart, Product);
-      
+
       // Re-check cart after auto-apply and reload from DB to get updated coupon
       const updatedCart = await Cart.findById(cart._id);
       if (updatedCart && updatedCart.coupon && updatedCart.coupon.code) {
@@ -1232,13 +1236,13 @@ router.post("/checkout", async (req, res) => {
     for (let item of cart.items) {
       const product = await Jewelry.findById(item.productId);
       if (!product) {
-        return res.status(400).json({ 
-          error: `Product not found: ${item.productId}` 
+        return res.status(400).json({
+          error: `Product not found: ${item.productId}`
         });
       }
       console.log(item)
-      console.log("Processing cart item:", { product}); 
-      
+      console.log("Processing cart item:", { product });
+
       // Calculate price based on selected variant (metal detail) or use existing priceAtTime
       let finalPrice = item.priceAtTime || product.price || null; // Use priceAtTime first, then base price
 
@@ -1283,15 +1287,15 @@ router.post("/checkout", async (req, res) => {
       if ((!finalPrice || finalPrice <= 0) && product.price) {
         finalPrice = product.price;
       }
-      
+
       // Validate we have a valid price
       if (!finalPrice || isNaN(finalPrice) || finalPrice <= 0) {
         console.error("No valid price available for product:", product._id);
-        return res.status(400).json({ 
-          error: `Invalid price for product: ${product.title || product._id}. Please contact support.` 
+        return res.status(400).json({
+          error: `Invalid price for product: ${product.title || product._id}. Please contact support.`
         });
       }
-      
+
       // Update price to calculated variant price
       item.priceAtTime = finalPrice;
       const itemTotal = finalPrice * item.quantity;
@@ -1299,29 +1303,29 @@ router.post("/checkout", async (req, res) => {
 
       // Enhanced product data for Stripe checkout
       let productName = product.title || product.name || "Jewelry Product";
-      
+
       const productDescription = buildProductDescription(product, item);
-      console.log("Here is the Product " ,product);
-      
+      console.log("Here is the Product ", product);
+
       // Get variant-specific images based on selected metal
       const productImages = getProductImages(product, item.selectedVariant);
-      
+
       // Ensure unit_amount is a valid positive integer (in cents)
       const unitAmount = Math.round(Number(finalPrice) * 100);
-      
+
       if (isNaN(unitAmount) || unitAmount <= 0) {
         console.error("Invalid unit amount calculated:", unitAmount, "from price:", finalPrice);
-        return res.status(400).json({ 
-          error: `Cannot calculate valid price for product: ${productName}` 
+        return res.status(400).json({
+          error: `Cannot calculate valid price for product: ${productName}`
         });
       }
-      
+
       // Build engraving metadata string
       let engravingInfo = 'none';
       let engravingText = null;
       let engravingFont = null;
       let engravingPosition = null;
-      
+
       if (item.engravingOptions?.engravingText) {
         engravingText = item.engravingOptions.engravingText;
         engravingFont = item.engravingOptions.font || 'default';
@@ -1333,7 +1337,7 @@ router.post("/checkout", async (req, res) => {
         engravingPosition = eng.position || 'standard';
         engravingInfo = `${engravingText} (${engravingFont} font, ${engravingPosition} position)`;
       }
-      
+
       // Add main product to Stripe line items
       updatedItems.push({
         price_data: {
@@ -1375,12 +1379,12 @@ router.post("/checkout", async (req, res) => {
     if (cart.coupon && cart.coupon.code) {
       console.log(`\n=== COUPON PROCESSING ===`);
       console.log(`Cart has coupon: ${cart.coupon.code}`);
-      
-      coupon = await Coupon.findOne({ 
-        couponCode: cart.coupon.code, 
-        isActive: true 
+
+      coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
       });
-      
+
       console.log(`Coupon found in database:`, !!coupon);
       if (coupon) {
         console.log(`Coupon details:`, {
@@ -1395,13 +1399,13 @@ router.post("/checkout", async (req, res) => {
         // Validate coupon is still applicable
         const isValidCoupon = await validateCouponForCart(coupon, cart, Product);
         console.log(`Coupon validation result:`, isValidCoupon);
-        
+
         if (isValidCoupon.valid) {
           console.log(`\n=== CALCULATING DISCOUNT ===`);
           console.log(`Subtotal amount: $${subtotalAmount}`);
           console.log(`Coupon type: ${coupon.discountType}`);
           console.log(`Coupon value: ${coupon.discountValue}`);
-          
+
           if (coupon.discountType === 'Percentage') {
             discountAmount = (subtotalAmount * coupon.discountValue) / 100;
             console.log(`Percentage calculation: ${subtotalAmount} * ${coupon.discountValue}% = $${discountAmount}`);
@@ -1409,7 +1413,7 @@ router.post("/checkout", async (req, res) => {
             discountAmount = Math.min(coupon.discountValue, subtotalAmount);
             console.log(`Flat calculation: min(${coupon.discountValue}, ${subtotalAmount}) = $${discountAmount}`);
           }
-          
+
           totalAmount = subtotalAmount - discountAmount;
           console.log(`Final total: ${subtotalAmount} - ${discountAmount} = $${totalAmount}`);
           console.log(`=== END DISCOUNT CALCULATION ===\n`);
@@ -1420,37 +1424,37 @@ router.post("/checkout", async (req, res) => {
             console.log(`\n=== APPLYING DISCOUNT TO LINE ITEMS ===`);
             console.log(`Discount ratio: ${discountRatio.toFixed(4)} (${(discountRatio * 100).toFixed(2)}%)`);
             console.log(`Original line items:`, updatedItems.length);
-            
+
             // Apply proportional discount to products and add discount info
             for (let item of updatedItems) {
               const originalUnitAmount = item.price_data.unit_amount;
               const discountedUnitAmount = Math.round(originalUnitAmount * (1 - discountRatio));
-              
+
               // Ensure the discounted amount is still positive
               if (discountedUnitAmount > 0) {
                 item.price_data.unit_amount = discountedUnitAmount;
-                
+
                 // Add discount info to product name and description
                 const originalPrice = originalUnitAmount / 100;
                 const discountedPrice = discountedUnitAmount / 100;
                 const savings = originalPrice - discountedPrice;
-                
+
                 // Update product name to show discount
                 item.price_data.product_data.name = `${item.price_data.product_data.name} (${coupon.couponCode} Applied)`;
-                
+
                 // Update description to show savings
                 const baseDescription = item.price_data.product_data.description || '';
-                item.price_data.product_data.description = `${baseDescription} | 🎉 ${coupon.discountType === 'Percentage' ? 
-                  `${coupon.discountValue}% OFF` : 
+                item.price_data.product_data.description = `${baseDescription} | 🎉 ${coupon.discountType === 'Percentage' ?
+                  `${coupon.discountValue}% OFF` :
                   `$${coupon.discountValue} OFF`} | Was: $${originalPrice.toFixed(2)} | You Save: $${savings.toFixed(2)}`;
-                
+
                 console.log(`✓ "${item.price_data.product_data.name}": $${originalPrice.toFixed(2)} → $${discountedPrice.toFixed(2)} (saved $${savings.toFixed(2)})`);
               } else {
                 console.warn(`⚠️ "${item.price_data.product_data.name}" would be free/negative, setting to $0.01`);
                 item.price_data.unit_amount = 1;
               }
             }
-            
+
             console.log(`✓ Updated all products to show coupon: ${coupon.couponCode}`);
             console.log(`=== END LINE ITEM DISCOUNT APPLICATION ===\n`);
           } else {
@@ -1482,7 +1486,7 @@ router.post("/checkout", async (req, res) => {
     // Prepare customer information for Stripe
     const customerData = {};
     let useStripeCustomer = false;
-    
+
     if (customer) {
       console.log("Customer found:", {
         id: customer._id,
@@ -1490,7 +1494,7 @@ router.post("/checkout", async (req, res) => {
         name: customer.name,
         stripeCustomerId: customer.stripeCustomerId
       });
-      
+
       // Check if customer has existing Stripe customer ID
       if (customer.stripeCustomerId) {
         useStripeCustomer = true;
@@ -1499,19 +1503,19 @@ router.post("/checkout", async (req, res) => {
         console.log("Setting customer email for new Stripe session:", customer.email);
         customerData.customer_email = customer.email;
       }
-      
+
       // Pre-fill billing address if available
       if (customer.billingAddress) {
         customerData.billing_address_collection = 'auto';
       } else {
         customerData.billing_address_collection = 'required';
       }
-      
+
       // Shipping address collection
       customerData.shipping_address_collection = {
         allowed_countries: ['US', 'CA', 'GB', 'AU', 'DE', 'FR', 'IT', 'ES']
       };
-      
+
       // Custom text with customer name
       if (customer.name) {
         customerData.custom_text = {
@@ -1520,7 +1524,7 @@ router.post("/checkout", async (req, res) => {
           }
         };
       }
-      
+
       // Phone number collection
       customerData.phone_number_collection = {
         enabled: true
@@ -1538,15 +1542,15 @@ router.post("/checkout", async (req, res) => {
     }
     console.log("Customer data for Stripe:", customerData);
     console.log("Use existing Stripe customer:", useStripeCustomer, customer?.stripeCustomerId);
-    
+
     // Create enhanced Stripe checkout session with customer pre-filling
     const sessionConfig = {
       payment_method_types: ["card", "affirm"], // Add Affirm payment option
       line_items: updatedItems,
       mode: "payment",
-      success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${process.env.CLIENT_URL}/payment/cancel?session_id={CHECKOUT_SESSION_ID}`,
-      
+      success_url: `${PAYMENT_SUCCESS_URL}?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${PAYMENT_CANCEL_URL}?session_id={CHECKOUT_SESSION_ID}`,
+
       // Enable automatic receipt emails from Stripe
       payment_intent_data: {
         receipt_email: customer?.email || null, // Stripe will send automatic receipts
@@ -1556,7 +1560,7 @@ router.post("/checkout", async (req, res) => {
           companyName: 'Celora Jewelry'
         }
       },
-      
+
       // Enhanced metadata
       metadata: {
         cartId: cart._id.toString(),
@@ -1571,11 +1575,11 @@ router.post("/checkout", async (req, res) => {
         couponValue: cart.coupon?.code ? (coupon?.discountValue?.toString() || '0') : '0',
         discountApplied: discountAmount > 0 ? 'yes' : 'no'
       },
-      
+
       // Custom branding message with coupon info
       custom_text: customerData.custom_text || {
         submit: {
-          message: discountAmount > 0 ? 
+          message: discountAmount > 0 ?
             `🎉 Congratulations! You saved $${discountAmount.toFixed(2)} with coupon ${coupon?.couponCode}! Thank you for choosing Celora Jewelry! Your order will be processed within 1-2 business days.` :
             'Thank you for choosing Celora Jewelry! Your order will be processed within 1-2 business days.'
         }
@@ -1583,7 +1587,7 @@ router.post("/checkout", async (req, res) => {
 
       // Allow promotion codes in Stripe (optional)
       allow_promotion_codes: false, // We handle coupons in our system
-      
+
       // Automatic tax calculation (if configured in Stripe)
       automatic_tax: {
         enabled: false, // Set to true if you have Stripe Tax configured
@@ -1598,7 +1602,7 @@ router.post("/checkout", async (req, res) => {
       try {
         // Verify and update the Stripe customer if needed
         const stripeCustomer = await stripe.customers.retrieve(customer.stripeCustomerId);
-        
+
         // Update Stripe customer email if it's different from our database
         if (stripeCustomer.email !== customer.email && customer.email) {
           await stripe.customers.update(customer.stripeCustomerId, {
@@ -1608,13 +1612,13 @@ router.post("/checkout", async (req, res) => {
           });
           console.log("Updated Stripe customer email:", customer.email);
         }
-        
+
         sessionConfig.customer = customer.stripeCustomerId;
         sessionConfig.customer_update = {
           address: 'auto',
           name: 'auto'
         };
-        
+
         console.log("Using existing Stripe customer:", customer.stripeCustomerId, "with email:", customer.email);
       } catch (stripeError) {
         console.log("Error updating Stripe customer:", stripeError.message);
@@ -1636,21 +1640,21 @@ router.post("/checkout", async (req, res) => {
             source: 'celora_checkout'
           }
         });
-        
+
         // Save Stripe customer ID to user record for future use
-        await User.findByIdAndUpdate(userId, { 
-          stripeCustomerId: stripeCustomer.id 
+        await User.findByIdAndUpdate(userId, {
+          stripeCustomerId: stripeCustomer.id
         });
-        
+
         sessionConfig.customer = stripeCustomer.id;
         sessionConfig.customer_update = {
           address: 'auto',
           name: 'auto'
         };
-        
+
         // Remove customer_email since we're now using customer ID
         delete sessionConfig.customer_email;
-        
+
         console.log("Created new Stripe customer:", stripeCustomer.id);
       } catch (stripeError) {
         console.log('Error creating Stripe customer:', stripeError.message);
@@ -1685,12 +1689,12 @@ router.post("/checkout", async (req, res) => {
       quantity: item.quantity,
       total_for_item: item.price_data.unit_amount * item.quantity
     })), null, 2));
-    
+
     // Calculate final Stripe total
-    const stripeTotalCents = updatedItems.reduce((sum, item) => 
+    const stripeTotalCents = updatedItems.reduce((sum, item) =>
       sum + (item.price_data.unit_amount * item.quantity), 0);
     const stripeTotalDollars = stripeTotalCents / 100;
-    
+
     console.log("Cart totals:", {
       originalSubtotal: subtotalAmount,
       discountAmount,
@@ -1700,14 +1704,14 @@ router.post("/checkout", async (req, res) => {
       couponCode: cart.coupon?.code,
       discountMatches: Math.abs(totalAmount - stripeTotalDollars) < 0.01
     });
-    
+
     // Validate all line items have positive unit_amount
-    const invalidItems = updatedItems.filter(item => 
-      !item.price_data.unit_amount || 
-      item.price_data.unit_amount <= 0 || 
+    const invalidItems = updatedItems.filter(item =>
+      !item.price_data.unit_amount ||
+      item.price_data.unit_amount <= 0 ||
       isNaN(item.price_data.unit_amount)
     );
-    
+
     if (invalidItems.length > 0) {
       console.error("Invalid line items found:", invalidItems);
       return res.status(400).json({
@@ -1736,7 +1740,7 @@ router.post("/checkout", async (req, res) => {
       if (product) {
         // Use the priceAtTime that was calculated with variant pricing
         const itemPrice = item.priceAtTime || product.price;
-        
+
         orderProducts.push({
           productId: item.productId,
           quantity: item.quantity,
@@ -1785,7 +1789,7 @@ router.post("/checkout", async (req, res) => {
 
     await order.save();
 
-    res.json({ 
+    res.json({
       success: true,
       url: session.url,
       sessionId: session.id,
@@ -1801,9 +1805,9 @@ router.post("/checkout", async (req, res) => {
 
   } catch (err) {
     console.error("Checkout error:", err);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Checkout failed",
-      details: err.message 
+      details: err.message
     });
   }
 });
@@ -1811,12 +1815,12 @@ router.post("/checkout", async (req, res) => {
 // Checkout with direct card payment (no Stripe redirect)
 router.post("/checkout-with-payment", async (req, res) => {
   try {
-    const { 
-      sessionId, 
-      userId, 
-      paymentMethod, 
-      cardDetails: _cardDetails, 
-      billingAddress, 
+    const {
+      sessionId,
+      userId,
+      paymentMethod,
+      cardDetails: _cardDetails,
+      billingAddress,
       shippingAddress,
       email,
       phone,
@@ -1851,12 +1855,12 @@ router.post("/checkout-with-payment", async (req, res) => {
     const effectivePaymentMethod = resolvedPaymentMethod;
 
     // === VALIDATION ===
-    
+
     // Required fields validation
     if (!sessionId || !userId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "SessionId and userId are required" 
+        error: "SessionId and userId are required"
       });
     }
 
@@ -1892,27 +1896,27 @@ router.post("/checkout-with-payment", async (req, res) => {
       const tokenFromDetails = cardDetails && cardDetails.token;
       const pmFromDetails = cardDetails && cardDetails.paymentMethodId;
       const topToken = token;
-      const isTestToken = (cardNumber && String(cardNumber).startsWith('tok_')) || 
-                         (tokenFromDetails && String(tokenFromDetails).startsWith('tok_')) || 
-                         (topToken && String(topToken).startsWith('tok_'));
-      const isPaymentMethodId = (cardNumber && String(cardNumber).startsWith('pm_')) || 
-                                (pmFromDetails && String(pmFromDetails).startsWith('pm_'));
+      const isTestToken = (cardNumber && String(cardNumber).startsWith('tok_')) ||
+        (tokenFromDetails && String(tokenFromDetails).startsWith('tok_')) ||
+        (topToken && String(topToken).startsWith('tok_'));
+      const isPaymentMethodId = (cardNumber && String(cardNumber).startsWith('pm_')) ||
+        (pmFromDetails && String(pmFromDetails).startsWith('pm_'));
 
       // Check if we have any valid card source
       const hasValidSource = cardNumber || tokenFromDetails || topToken || pmFromDetails;
-      
+
       if (!hasValidSource) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Card details required: provide cardNumber, token, or paymentMethodId" 
+          error: "Card details required: provide cardNumber, token, or paymentMethodId"
         });
       }
 
       // If raw card number provided (not token/pm_id), validate it
       if (cardNumber && !isTestToken && !isPaymentMethodId && !/^\d{13,19}$/.test(String(cardNumber).replace(/\s/g, ''))) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token/payment method ID" 
+          error: "Invalid card number. Must be 13-19 digits or a valid Stripe token/payment method ID"
         });
       }
 
@@ -1922,26 +1926,26 @@ router.post("/checkout-with-payment", async (req, res) => {
         if (cardNumber && /^\d{13,19}$/.test(String(cardNumber).replace(/\s/g, ''))) {
           const currentYear = new Date().getFullYear();
           const currentMonth = new Date().getMonth() + 1;
-          
+
           if (!expiryMonth || !expiryYear || expiryMonth < 1 || expiryMonth > 12) {
-            return res.status(400).json({ 
+            return res.status(400).json({
               success: false,
-              error: "Invalid expiry month" 
+              error: "Invalid expiry month"
             });
           }
 
           if (expiryYear < currentYear || (expiryYear === currentYear && expiryMonth < currentMonth)) {
-            return res.status(400).json({ 
+            return res.status(400).json({
               success: false,
-              error: "Card has expired" 
+              error: "Card has expired"
             });
           }
 
           // CVV validation (3-4 digits)
           if (!cvv || !/^\d{3,4}$/.test(cvv)) {
-            return res.status(400).json({ 
+            return res.status(400).json({
               success: false,
-              error: "Invalid CVV. Must be 3 or 4 digits" 
+              error: "Invalid CVV. Must be 3 or 4 digits"
             });
           }
         }
@@ -1949,9 +1953,9 @@ router.post("/checkout-with-payment", async (req, res) => {
 
       // Cardholder name validation (optional for tokens/pm_ids)
       if (!isTestToken && !isPaymentMethodId && (!cardholderName || cardholderName.trim().length < 2)) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Cardholder name is required" 
+          error: "Cardholder name is required"
         });
       }
     }
@@ -1982,38 +1986,38 @@ router.post("/checkout-with-payment", async (req, res) => {
     }
 
     // === CART RETRIEVAL ===
-    
-    const cart = await Cart.findOne({ 
-      sessionId, 
-      userId, 
-      isCheckedOut: false 
+
+    const cart = await Cart.findOne({
+      sessionId,
+      userId,
+      isCheckedOut: false
     });
 
     if (!cart) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: "Cart not found" 
+        error: "Cart not found"
       });
     }
 
     if (!cart.items || cart.items.length === 0) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Cart is empty" 
+        error: "Cart is empty"
       });
     }
 
     // === PRICE CALCULATION ===
-    
+
     let subtotal = 0;
     const orderProducts = [];
 
     for (const item of cart.items) {
       const product = await Jewelry.findById(item.productId);
       if (!product) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: `Product not found: ${item.productId}` 
+          error: `Product not found: ${item.productId}`
         });
       }
 
@@ -2077,9 +2081,9 @@ router.post("/checkout-with-payment", async (req, res) => {
     // Apply coupon discount
     let discountAmount = 0;
     if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({ 
-        couponCode: cart.coupon.code, 
-        isActive: true 
+      const coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
       });
 
       if (coupon) {
@@ -2120,13 +2124,15 @@ router.post("/checkout-with-payment", async (req, res) => {
 
         // 3) If still no paymentMethodObj, but raw numeric card details were provided, create a token then payment method
         if (!paymentMethodObj && cardDetails && cardDetails.cardNumber && /^\d{12,19}$/.test(cardDetails.cardNumber.replace(/\s/g, ''))) {
-          const tokenPayload = { card: {
-            number: cardDetails.cardNumber.replace(/\s/g, ''),
-            exp_month: parseInt(cardDetails.expiryMonth),
-            exp_year: parseInt(cardDetails.expiryYear),
-            cvc: cardDetails.cvv,
-            name: cardDetails.cardholderName || 'Test User'
-          } };
+          const tokenPayload = {
+            card: {
+              number: cardDetails.cardNumber.replace(/\s/g, ''),
+              exp_month: parseInt(cardDetails.expiryMonth),
+              exp_year: parseInt(cardDetails.expiryYear),
+              cvc: cardDetails.cvv,
+              name: cardDetails.cardholderName || 'Test User'
+            }
+          };
           if (billingAddress) {
             tokenPayload.card.address_line1 = billingAddress.address;
             tokenPayload.card.address_line2 = billingAddress.apartment || null;
@@ -2214,8 +2220,8 @@ router.post("/checkout-with-payment", async (req, res) => {
             quantity: item.quantity,
           })),
           mode: 'payment',
-          success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${process.env.CLIENT_URL}/payment/cancel`,
+          success_url: `${PAYMENT_SUCCESS_URL}?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${PAYMENT_CANCEL_URL}?session_id={CHECKOUT_SESSION_ID}`,
         });
 
         return res.json({
@@ -2225,7 +2231,7 @@ router.post("/checkout-with-payment", async (req, res) => {
         });
       } catch (affirmError) {
         console.error("Affirm checkout error:", affirmError);
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
           error: "Affirm checkout failed",
           details: affirmError.message
@@ -2234,7 +2240,7 @@ router.post("/checkout-with-payment", async (req, res) => {
     }
 
     // === ORDER CREATION ===
-    
+
     const order = new Order({
       orderId: require('uuid').v1(),
       customer: userId,
@@ -2309,10 +2315,10 @@ router.post("/checkout-with-payment", async (req, res) => {
 
   } catch (err) {
     console.error("Checkout with payment error:", err);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: "Checkout failed",
-      details: err.message 
+      details: err.message
     });
   }
 });
@@ -2325,10 +2331,10 @@ router.post("/checkout-with-payment", async (req, res) => {
  */
 function buildProductDescription(product, cartItem) {
   let description = product.description || product.shortDescription || '';
-  
+
   // Add product details
   const details = [];
-  
+
   // Metal type from customizations
   if (cartItem.selectedVariant?.customizations?.metalType || cartItem.customizations?.metalType) {
     const metalType = cartItem.selectedVariant?.customizations?.metalType || cartItem.customizations?.metalType;
@@ -2336,12 +2342,12 @@ function buildProductDescription(product, cartItem) {
   } else if (product.material) {
     details.push(`Material: ${product.material}`);
   }
-  
+
   // Ring size
   if (cartItem.selectedVariant?.selectedOptions?.ringsize) {
     details.push(`Size: ${cartItem.selectedVariant.selectedOptions.ringsize}`);
   }
-  
+
   // Center stone details
   if (cartItem.selectedVariant?.selectedOptions?.centerStone) {
     const stone = cartItem.selectedVariant.selectedOptions.centerStone;
@@ -2349,7 +2355,7 @@ function buildProductDescription(product, cartItem) {
       details.push(`Diamond: ${stone.carat} carat${stone.color ? ', ' + stone.color : ''}${stone.clarity ? ', ' + stone.clarity : ''}`);
     }
   }
-  
+
   // Engraving details - prominently show it's FREE
   if (cartItem.engravingOptions?.engravingText) {
     details.push(`✨ FREE Engraving: "${cartItem.engravingOptions.engravingText}"`);
@@ -2364,7 +2370,7 @@ function buildProductDescription(product, cartItem) {
     if (eng.position) details.push(`Position: ${eng.position}`);
     details.push(`🎁 Complimentary Service - No Extra Charge`);
   }
-  
+
   // Category
   if (product.category) {
     const categoryValue = (product.category.value) ? product.category.value : (typeof product.category === 'string' ? product.category : '');
@@ -2372,22 +2378,22 @@ function buildProductDescription(product, cartItem) {
       details.push(`Category: ${categoryValue}`);
     }
   }
-  
+
   // Weight
   if (product.weight) {
     details.push(`Weight: ${product.weight}`);
   }
-  
+
   // Dimensions
   if (product.dimensions) {
     details.push(`Dimensions: ${product.dimensions}`);
   }
-  
+
   // Combine description with details
   if (details.length > 0) {
     description += (description ? ' | ' : '') + details.join(' | ');
   }
-  
+
   // Limit description length for Stripe (max 5000 characters)
   return description.length > 500 ? description.substring(0, 497) + '...' : description;
 }
@@ -2400,15 +2406,15 @@ function buildProductDescription(product, cartItem) {
  */
 function getProductImages(product, selectedVariant) {
   const images = [];
-  
+
   // PRIORITY 1: Get images based on selected center stone SHAPE
   let selectedShape = null;
-  
+
   // Try to get shape from centerStone selection
-  if (selectedVariant?.selectedOptions?.centerStone?.shape || 
-      selectedVariant?.selectedOptions?.centerStone?.shapeValue) {
-    selectedShape = selectedVariant.selectedOptions.centerStone.shape || 
-                   selectedVariant.selectedOptions.centerStone.shapeValue;
+  if (selectedVariant?.selectedOptions?.centerStone?.shape ||
+    selectedVariant?.selectedOptions?.centerStone?.shapeValue) {
+    selectedShape = selectedVariant.selectedOptions.centerStone.shape ||
+      selectedVariant.selectedOptions.centerStone.shapeValue;
   }
   // If no shape in selection, try to get from product's stoneConfiguration
   else if (product.stoneConfiguration?.shapeValue) {
@@ -2419,12 +2425,12 @@ function getProductImages(product, selectedVariant) {
     const firstShape = product.availableShapes[0];
     selectedShape = firstShape.name || firstShape.shapeCode;
   }
-  
+
   // Normalize shape name to lowercase for matching
   if (selectedShape && typeof selectedShape === 'string') {
     selectedShape = selectedShape.toLowerCase().trim();
     console.log("Looking for images for shape:", selectedShape);
-    
+
     // Check if product has images organized by shape (oval, round, pear, cushion, etc.)
     if (product.images && typeof product.images === 'object' && !Array.isArray(product.images)) {
       // Try exact match first
@@ -2438,12 +2444,12 @@ function getProductImages(product, selectedVariant) {
           }
         });
       }
-      
+
       // If no exact match, try partial match (e.g., "Round Brilliant" matches "round")
       if (images.length === 0) {
         Object.keys(product.images).forEach(shapeKey => {
-          if (shapeKey.toLowerCase().includes(selectedShape) || 
-              selectedShape.includes(shapeKey.toLowerCase())) {
+          if (shapeKey.toLowerCase().includes(selectedShape) ||
+            selectedShape.includes(shapeKey.toLowerCase())) {
             if (Array.isArray(product.images[shapeKey])) {
               product.images[shapeKey].forEach(img => {
                 if (img && typeof img === 'string' && img.startsWith('http')) {
@@ -2459,13 +2465,13 @@ function getProductImages(product, selectedVariant) {
       }
     }
   }
-  
+
   // If still no images and product.images is an object with shape keys, use first available
   if (images.length === 0 && product.images && typeof product.images === 'object' && !Array.isArray(product.images)) {
-    const shapeKeys = Object.keys(product.images).filter(key => 
+    const shapeKeys = Object.keys(product.images).filter(key =>
       Array.isArray(product.images[key]) && product.images[key].length > 0
     );
-    
+
     if (shapeKeys.length > 0) {
       const firstShapeKey = shapeKeys[0];
       console.log("Using first available shape images:", firstShapeKey);
@@ -2478,14 +2484,14 @@ function getProductImages(product, selectedVariant) {
       });
     }
   }
-  
+
   // PRIORITY 2: Get images based on selected metal type
   if (selectedVariant?.selectedOptions?.metaldetail && product.availableMetals) {
     const selectedMetalId = selectedVariant.selectedOptions.metaldetail.toString();
-    const selectedMetal = product.availableMetals.find(m => 
+    const selectedMetal = product.availableMetals.find(m =>
       m.metal && m.metal.toString() === selectedMetalId
     );
-    
+
     // If metal has specific images, use them
     if (selectedMetal) {
       if (selectedMetal.image) {
@@ -2504,15 +2510,15 @@ function getProductImages(product, selectedVariant) {
       }
     }
   }
-  
+
   // PRIORITY 3: Try to match metal color images from product images array
   if (selectedVariant?.customizations?.metalType && product.images && Array.isArray(product.images)) {
     const metalType = selectedVariant.customizations.metalType.toLowerCase();
-    
+
     // Look for images with metal type in the name/path
     product.images.forEach(img => {
       if (images.length >= 8) return; // Stripe limit
-      
+
       const imgUrl = typeof img === 'string' ? img : img?.url;
       if (imgUrl && imgUrl.toLowerCase().includes(metalType.toLowerCase())) {
         if (!images.includes(imgUrl)) {
@@ -2521,19 +2527,19 @@ function getProductImages(product, selectedVariant) {
       }
     });
   }
-  
+
   // PRIORITY 4: Fallback - Primary image
   if (product.imageUrl && !images.includes(product.imageUrl)) {
     images.push(product.imageUrl);
   }
-  
+
   // PRIORITY 5: Additional images as fallback (if we don't have enough variant-specific images)
   if (images.length < 3 && product.images) {
     // Handle array of images
     if (Array.isArray(product.images)) {
       product.images.forEach(img => {
         if (images.length >= 8) return; // Stripe limit
-        
+
         if (img && typeof img === 'string') {
           if (!images.includes(img) && img.startsWith('http')) {
             images.push(img);
@@ -2549,7 +2555,7 @@ function getProductImages(product, selectedVariant) {
     else if (typeof product.images === 'object') {
       Object.keys(product.images).forEach(shapeKey => {
         if (images.length >= 8) return; // Stripe limit
-        
+
         if (Array.isArray(product.images[shapeKey])) {
           product.images[shapeKey].forEach(img => {
             if (images.length >= 8) return;
@@ -2563,12 +2569,12 @@ function getProductImages(product, selectedVariant) {
       });
     }
   }
-  
+
   // PRIORITY 6: Gallery images (if still need more)
   if (images.length < 3 && product.gallery && Array.isArray(product.gallery)) {
     product.gallery.forEach(img => {
       if (images.length >= 8) return; // Stripe limit
-      
+
       if (img && typeof img === 'string') {
         if (!images.includes(img) && img.startsWith('http')) {
           images.push(img);
@@ -2580,7 +2586,7 @@ function getProductImages(product, selectedVariant) {
       }
     });
   }
-  
+
   // Limit to 8 images (Stripe limit) and return only valid URLs
   return images
     .filter(url => url && (url.startsWith('http') || url.startsWith('https')))
@@ -2591,13 +2597,13 @@ function getProductImages(product, selectedVariant) {
 router.get("/debug/cart/:userId/:sessionId", async (req, res) => {
   try {
     const { userId, sessionId } = req.params;
-    
+
     const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
-    
+
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
     }
-    
+
     // Get products for the cart items
     const itemsWithProducts = [];
     for (let item of cart.items) {
@@ -2612,15 +2618,15 @@ router.get("/debug/cart/:userId/:sessionId", async (req, res) => {
         } : null
       });
     }
-    
+
     // Check if coupon exists and is valid
     let couponDetails = null;
     if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({ 
-        couponCode: cart.coupon.code, 
-        isActive: true 
+      const coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
       });
-      
+
       if (coupon) {
         const validation = await validateCouponForCart(coupon, cart, Product);
         couponDetails = {
@@ -2642,7 +2648,7 @@ router.get("/debug/cart/:userId/:sessionId", async (req, res) => {
         };
       }
     }
-    
+
     res.json({
       success: true,
       cart: {
@@ -2664,13 +2670,13 @@ router.get("/debug/cart/:userId/:sessionId", async (req, res) => {
 router.get("/debug/customer/:userId", async (req, res) => {
   try {
     const { userId } = req.params;
-    
+
     const customer = await User.findById(userId);
-    
+
     if (!customer) {
       return res.status(404).json({ error: "Customer not found" });
     }
-    
+
     let stripeCustomerData = null;
     if (customer.stripeCustomerId) {
       try {
@@ -2679,7 +2685,7 @@ router.get("/debug/customer/:userId", async (req, res) => {
         stripeCustomerData = { error: err.message };
       }
     }
-    
+
     res.json({
       success: true,
       databaseCustomer: {
@@ -2701,7 +2707,7 @@ router.get("/debug/customer/:userId", async (req, res) => {
 router.post("/debug/discount", async (req, res) => {
   try {
     const { sessionId, userId } = req.body;
-    
+
     const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
@@ -2710,7 +2716,7 @@ router.post("/debug/discount", async (req, res) => {
     // Calculate totals like in checkout
     let subtotalAmount = 0;
     const itemDetails = [];
-    
+
     for (let item of cart.items) {
       const product = await Product.findById(item.productId);
       if (product) {
@@ -2729,11 +2735,11 @@ router.post("/debug/discount", async (req, res) => {
 
     let discountAmount = 0;
     let discountDetails = null;
-    
+
     if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({ 
-        couponCode: cart.coupon.code, 
-        isActive: true 
+      const coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
       });
 
       if (coupon) {
@@ -2742,7 +2748,7 @@ router.post("/debug/discount", async (req, res) => {
         } else if (coupon.discountType === 'Flat') {
           discountAmount = Math.min(coupon.discountValue, subtotalAmount);
         }
-        
+
         discountDetails = {
           couponCode: coupon.couponCode,
           discountType: coupon.discountType,
@@ -2753,14 +2759,14 @@ router.post("/debug/discount", async (req, res) => {
     }
 
     const totalAmount = subtotalAmount - discountAmount;
-    
+
     // Calculate what would be sent to Stripe
     const discountRatio = discountAmount > 0 ? discountAmount / subtotalAmount : 0;
     const stripeItems = itemDetails.map(item => {
       const originalUnitAmount = item.unitAmountCents;
-      const discountedUnitAmount = discountAmount > 0 ? 
+      const discountedUnitAmount = discountAmount > 0 ?
         Math.round(originalUnitAmount * (1 - discountRatio)) : originalUnitAmount;
-      
+
       return {
         ...item,
         originalUnitAmount,
@@ -2769,9 +2775,9 @@ router.post("/debug/discount", async (req, res) => {
       };
     });
 
-    const stripeTotalCents = stripeItems.reduce((sum, item) => 
+    const stripeTotalCents = stripeItems.reduce((sum, item) =>
       sum + (item.discountedUnitAmount * item.quantity), 0);
-    
+
     res.json({
       success: true,
       cartSummary: {
@@ -2800,7 +2806,7 @@ router.post("/debug/discount", async (req, res) => {
 router.get("/debug/products", async (req, res) => {
   try {
     const products = await Product.find().limit(10).select('title price _id');
-    
+
     const productInfo = products.map(product => ({
       id: product._id,
       title: product.title,
@@ -2809,7 +2815,7 @@ router.get("/debug/products", async (req, res) => {
       isValid: !isNaN(product.price) && product.price > 0,
       unitAmount: Math.round(Number(product.price || 0) * 100)
     }));
-    
+
     res.json({
       success: true,
       products: productInfo,
@@ -2839,7 +2845,7 @@ router.delete("/clear", async (req, res) => {
     if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
-    
+
     if (!cart) {
       return res.status(404).json({
         success: false,
@@ -2849,7 +2855,7 @@ router.delete("/clear", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
         message: "Cart is currently in checkout. Please complete or cancel your current checkout before clearing cart.",
         pendingCheckout: true,
@@ -2914,7 +2920,7 @@ router.delete("/remove", async (req, res) => {
     if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
-    
+
     if (!cart) {
       return res.status(404).json({
         success: false,
@@ -2924,7 +2930,7 @@ router.delete("/remove", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
         message: "Cart is currently in checkout. Please complete or cancel your current checkout before removing items.",
         pendingCheckout: true,
@@ -2960,11 +2966,11 @@ router.delete("/remove", async (req, res) => {
     }
 
     cart.subtotal = newSubtotal;
-    
+
     // Recalculate discount if coupon is applied
     let newDiscount = 0;
     if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({ 
+      const coupon = await Coupon.findOne({
         couponCode: cart.coupon.code,
         isActive: true,
         'dateRange.start': { $lte: new Date() },
@@ -3020,7 +3026,7 @@ router.delete("/remove", async (req, res) => {
 // Helper function to calculate coupon discount (moved here for reuse)
 async function calculateCouponDiscount(cart, coupon) {
   let discount = 0;
-  
+
   if (coupon.categoryWise && coupon.selectedCategory.length > 0) {
     // Category-specific discount
     for (const item of cart.items) {
@@ -3037,10 +3043,10 @@ async function calculateCouponDiscount(cart, coupon) {
   } else if (coupon.productWise && coupon.selectedProducts.length > 0) {
     // Product-specific discount
     for (const item of cart.items) {
-      const isSelectedProduct = coupon.selectedProducts.some(prod => 
+      const isSelectedProduct = coupon.selectedProducts.some(prod =>
         prod.productObjectId.toString() === item.productId.toString()
       );
-      
+
       if (isSelectedProduct) {
         const product = await Product.findById(item.productId);
         if (product) {
@@ -3061,7 +3067,7 @@ async function calculateCouponDiscount(cart, coupon) {
       discount = coupon.discountValue;
     }
   }
-  
+
   return Math.min(discount, cart.subtotal); // Don't exceed subtotal
 }
 
@@ -3083,7 +3089,7 @@ router.post("/cancel-pending-checkout", async (req, res) => {
     if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
-    
+
     if (!cart) {
       return res.status(404).json({
         success: false,
@@ -3138,9 +3144,9 @@ router.post("/cancel-pending-checkout", async (req, res) => {
 // New Checkout Endpoint - Checkout with Card Payment
 router.post("/checkout-with-payment", async (req, res) => {
   try {
-    const { 
-      sessionId, 
-      userId, 
+    const {
+      sessionId,
+      userId,
       shippingDetails,
       billingAddress,
       shippingAddress,
@@ -3149,29 +3155,29 @@ router.post("/checkout-with-payment", async (req, res) => {
     } = req.body;
 
     // === VALIDATION ===
-    
+
     // 1. Basic validation
     if (!sessionId || !userId) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "SessionId and userId are required" 
+        error: "SessionId and userId are required"
       });
     }
 
     // 2. Payment method validation
     if (!['card', 'affirm'].includes(paymentMethod)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Invalid payment method. Must be 'card' or 'affirm'" 
+        error: "Invalid payment method. Must be 'card' or 'affirm'"
       });
     }
 
     // 3. Card details validation (only for card payment)
     if (paymentMethod === 'card') {
       if (!cardDetails) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Card details are required for card payment" 
+          error: "Card details are required for card payment"
         });
       }
 
@@ -3179,17 +3185,17 @@ router.post("/checkout-with-payment", async (req, res) => {
 
       // Card number validation
       if (!cardNumber || !/^\d{13,19}$/.test(cardNumber.replace(/\s/g, ''))) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Invalid card number. Must be 13-19 digits" 
+          error: "Invalid card number. Must be 13-19 digits"
         });
       }
 
       // Expiry validation
       if (!expiryMonth || !expiryYear) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Card expiry month and year are required" 
+          error: "Card expiry month and year are required"
         });
       }
 
@@ -3199,137 +3205,137 @@ router.post("/checkout-with-payment", async (req, res) => {
       const currentMonth = new Date().getMonth() + 1;
 
       if (expMonth < 1 || expMonth > 12) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Invalid expiry month. Must be between 1 and 12" 
+          error: "Invalid expiry month. Must be between 1 and 12"
         });
       }
 
       if (expYear < currentYear || (expYear === currentYear && expMonth < currentMonth)) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Card has expired" 
+          error: "Card has expired"
         });
       }
 
       // CVV validation
       if (!cvv || !/^\d{3,4}$/.test(cvv)) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Invalid CVV. Must be 3 or 4 digits" 
+          error: "Invalid CVV. Must be 3 or 4 digits"
         });
       }
 
       // Cardholder name validation
       if (!cardholderName || cardholderName.trim().length < 2) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "Cardholder name is required" 
+          error: "Cardholder name is required"
         });
       }
     }
 
     // 4. Billing address validation
     if (!billingAddress) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Billing address is required" 
+        error: "Billing address is required"
       });
     }
 
     const requiredBillingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country'];
     for (const field of requiredBillingFields) {
       if (!billingAddress[field] || billingAddress[field].trim() === '') {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: `Billing address ${field} is required` 
+          error: `Billing address ${field} is required`
         });
       }
     }
 
     // Email and phone validation
     if (!billingAddress.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingAddress.email)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Valid billing email is required" 
+        error: "Valid billing email is required"
       });
     }
 
     if (!billingAddress.phone || !/^\+?[\d\s\-()]{10,}$/.test(billingAddress.phone)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Valid billing phone number is required" 
+        error: "Valid billing phone number is required"
       });
     }
 
     // Zip code validation for US
     if (billingAddress.country.toUpperCase() === 'US' && !/^\d{5}(-\d{4})?$/.test(billingAddress.zipCode)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Invalid US zip code format" 
+        error: "Invalid US zip code format"
       });
     }
 
     // 5. Shipping address validation
     if (!shippingAddress) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Shipping address is required" 
+        error: "Shipping address is required"
       });
     }
 
     const requiredShippingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country'];
     for (const field of requiredShippingFields) {
       if (!shippingAddress[field] || shippingAddress[field].trim() === '') {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: `Shipping address ${field} is required` 
+          error: `Shipping address ${field} is required`
         });
       }
     }
 
     // Shipping phone validation
     if (!shippingAddress.phone || !/^\+?[\d\s\-()]{10,}$/.test(shippingAddress.phone)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Valid shipping phone number is required" 
+        error: "Valid shipping phone number is required"
       });
     }
 
     // Zip code validation for US shipping
     if (shippingAddress.country.toUpperCase() === 'US' && !/^\d{5}(-\d{4})?$/.test(shippingAddress.zipCode)) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Invalid US shipping zip code format" 
+        error: "Invalid US shipping zip code format"
       });
     }
 
     // === CART PROCESSING ===
 
     // Find cart and populate customer data
-    const cart = await Cart.findOne({ 
-      sessionId, 
-      userId, 
-      isCheckedOut: false 
+    const cart = await Cart.findOne({
+      sessionId,
+      userId,
+      isCheckedOut: false
     });
 
     if (!cart) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: "Cart not found" 
+        error: "Cart not found"
       });
     }
 
     if (!cart.items || cart.items.length === 0) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: "Cart is empty" 
+        error: "Cart is empty"
       });
     }
 
     // Get user data
     const customer = await User.findById(userId);
-    
+
     console.log(`\n=== CHECKOUT WITH PAYMENT ===`);
     console.log(`User: ${customer?.name || customer?.email}`);
     console.log(`Payment Method: ${paymentMethod}`);
@@ -3352,30 +3358,30 @@ router.post("/checkout-with-payment", async (req, res) => {
     for (let item of cart.items) {
       const product = await Jewelry.findById(item.productId);
       if (!product) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: `Product not found: ${item.productId}` 
+          error: `Product not found: ${item.productId}`
         });
       }
 
       let finalPrice = item.priceAtTime || product.price;
-      
+
       // Calculate variant-specific pricing if metaldetail is selected
       if (item.selectedVariant?.selectedOptions?.metaldetail && product.availableMetals) {
         const selectedMetalId = item.selectedVariant.selectedOptions.metaldetail;
-        const selectedMetal = product.availableMetals.find(m => 
+        const selectedMetal = product.availableMetals.find(m =>
           m.metal && m.metal.toString() === selectedMetalId.toString()
         );
-        
+
         if (selectedMetal && selectedMetal.price) {
           finalPrice = selectedMetal.price;
         }
       }
 
       if (!finalPrice || isNaN(finalPrice) || finalPrice <= 0) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: `Invalid price for product: ${product.title || product._id}` 
+          error: `Invalid price for product: ${product.title || product._id}`
         });
       }
 
@@ -3408,21 +3414,21 @@ router.post("/checkout-with-payment", async (req, res) => {
     let coupon = null;
 
     if (cart.coupon && cart.coupon.code) {
-      coupon = await Coupon.findOne({ 
-        couponCode: cart.coupon.code, 
-        isActive: true 
+      coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
       });
 
       if (coupon) {
         const isValidCoupon = await validateCouponForCart(coupon, cart, Product);
-        
+
         if (isValidCoupon.valid) {
           if (coupon.discountType === 'Percentage') {
             discountAmount = (subtotalAmount * coupon.discountValue) / 100;
           } else if (coupon.discountType === 'Flat') {
             discountAmount = Math.min(coupon.discountValue, subtotalAmount);
           }
-          
+
           totalAmount = subtotalAmount - discountAmount;
           cart.coupon.discountAmount = discountAmount;
         }
@@ -3554,7 +3560,7 @@ router.post("/checkout-with-payment", async (req, res) => {
         console.log(`Payment Intent Created: ${paymentIntentId} - Status: ${paymentIntent.status}`);
 
         if (paymentIntent.status !== 'succeeded') {
-          return res.status(400).json({ 
+          return res.status(400).json({
             success: false,
             error: "Payment failed. Please check your card details and try again.",
             paymentStatus: paymentIntent.status
@@ -3563,7 +3569,7 @@ router.post("/checkout-with-payment", async (req, res) => {
 
       } catch (stripeError) {
         console.error("Stripe payment error:", stripeError);
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
           error: stripeError.message || "Payment processing failed",
           type: stripeError.type
@@ -3587,8 +3593,8 @@ router.post("/checkout-with-payment", async (req, res) => {
             quantity: item.quantity
           })),
           mode: "payment",
-          success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${process.env.CLIENT_URL}/payment/cancel?session_id={CHECKOUT_SESSION_ID}`,
+          success_url: `${PAYMENT_SUCCESS_URL}?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${PAYMENT_CANCEL_URL}?session_id={CHECKOUT_SESSION_ID}`,
           customer_email: billingAddress.email,
           metadata: {
             cartId: cart._id.toString(),
@@ -3601,7 +3607,7 @@ router.post("/checkout-with-payment", async (req, res) => {
         const session = await stripe.checkout.sessions.create(sessionConfig);
 
         // For Affirm, return the checkout URL
-        return res.json({ 
+        return res.json({
           success: true,
           paymentMethod: 'affirm',
           checkoutUrl: session.url,
@@ -3611,7 +3617,7 @@ router.post("/checkout-with-payment", async (req, res) => {
 
       } catch (stripeError) {
         console.error("Affirm checkout error:", stripeError);
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
           error: stripeError.message || "Affirm checkout creation failed"
         });
@@ -3644,11 +3650,11 @@ router.post("/checkout-with-payment", async (req, res) => {
         currency: 'usd',
         paymentStatus: 'succeeded',
         paymentConfirmedAt: new Date(),
-        
+
         // Card details (only last 4 and brand, NEVER full number)
         cardLast4: last4,
         cardBrand: cardBrand,
-        
+
         // Billing address
         billingAddress: {
           line1: billingAddress.address1,
@@ -3658,7 +3664,7 @@ router.post("/checkout-with-payment", async (req, res) => {
           postal_code: billingAddress.zipCode,
           country: billingAddress.country
         },
-        
+
         // Shipping address
         shippingAddress: {
           line1: shippingAddress.address1,
@@ -3668,12 +3674,12 @@ router.post("/checkout-with-payment", async (req, res) => {
           postal_code: shippingAddress.zipCode,
           country: shippingAddress.country
         },
-        
+
         // Customer details
         customerEmail: billingAddress.email,
         customerName: `${billingAddress.firstName} ${billingAddress.lastName}`,
         customerPhone: billingAddress.phone,
-        
+
         paymentSource: 'direct_card_payment'
       },
       customerData: {
@@ -3728,7 +3734,7 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
-    res.json({ 
+    res.json({
       success: true,
       message: "Order placed successfully",
       order: {
@@ -3764,10 +3770,10 @@ router.post("/checkout-with-payment", async (req, res) => {
 
   } catch (err) {
     console.error("Checkout with payment error:", err);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: "Checkout failed",
-      details: err.message 
+      details: err.message
     });
   }
 });

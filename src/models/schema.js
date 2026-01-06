@@ -190,7 +190,7 @@ const schemas = {
       city: { type: String },
       state: { type: String },
       zipCode: { type: String },
-      country: { type: String }
+      country: { type: String },
     },
     shippingAddress: {
       firstName: { type: String },

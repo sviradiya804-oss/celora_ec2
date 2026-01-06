@@ -3,11 +3,41 @@ const router = express.Router();
 const Stripe = require('stripe');
 const mongoose = require('mongoose');
 const Schema = require('../models/schema');
+const { v4: uuidv4, v1: uuidv1 } = require('uuid');
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
-// Order model
+// Success URL for frontend redirect after payment
+const PAYMENT_SUCCESS_URL = process.env.PAYMENT_SUCCESS_URL || 'https://celorajewelry.com/payment-success/thankyou';
+const PAYMENT_CANCEL_URL = process.env.PAYMENT_CANCEL_URL || 'https://celorajewelry.com/payment-cancel';
+
+// Models
 const Order = mongoose.models.orderModel || mongoose.model('orderModel', Schema.order, 'orders');
+const Cart = mongoose.models.cartModel || mongoose.model('cartModel', new mongoose.Schema(Schema.cart), 'carts');
+const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', new mongoose.Schema(Schema.jewelry), 'jewelrys');
+const Coupon = mongoose.models.couponModel || mongoose.model('couponModel', new mongoose.Schema(Schema.coupon), 'coupons');
+
+// User model
+let User;
+try {
+  User = mongoose.model('userModel');
+} catch (error) {
+  try {
+    const userSchema = require('../models/User');
+    User = mongoose.model('userModel', userSchema, 'users');
+  } catch (importError) {
+    const basicUserSchema = new mongoose.Schema({
+      name: String,
+      firstName: String,
+      lastName: String,
+      email: String,
+      phone: String,
+      stripeCustomerId: String,
+      _id: mongoose.Schema.Types.ObjectId
+    });
+    User = mongoose.model('userModel', basicUserSchema, 'users');
+  }
+}
 
 // Helper: compute amount (in cents) from order document
 function computeOrderAmountInCents(order) {
@@ -23,7 +53,48 @@ function computeOrderAmountInCents(order) {
   return Math.round(Number(total) * 100);
 }
 
-// Create PaymentIntent and return client_secret
+// Helper: compute cart total (similar to cart.js logic)
+async function computeCartTotal(cart) {
+  let subtotal = 0;
+  const itemsWithPrices = [];
+
+  for (const item of cart.items) {
+    const product = await Jewelry.findById(item.productId);
+    if (!product) continue;
+
+    // Calculate price based on variant or base price
+    let finalPrice = item.priceAtTime || product.price || 0;
+
+    // Try variant-specific pricing
+    const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
+    if (selectedMetalId && product.pricing?.metalPricing) {
+      const pricingEntry = product.pricing.metalPricing.find(p => {
+        const metalId = p.metal?.id || p.metal;
+        return metalId && metalId.toString() === selectedMetalId.toString();
+      });
+      if (pricingEntry?.finalPrice) {
+        finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || finalPrice;
+      }
+    }
+
+    const itemTotal = finalPrice * item.quantity;
+    subtotal += itemTotal;
+
+    itemsWithPrices.push({
+      ...item.toObject ? item.toObject() : item,
+      calculatedPrice: finalPrice,
+      product
+    });
+  }
+
+  return { subtotal, itemsWithPrices };
+}
+
+// ============================================================
+// EXISTING ENDPOINTS
+// ============================================================
+
+// Create PaymentIntent from existing order and return client_secret
 router.post('/create-payment-intent', async (req, res) => {
   try {
     const { orderId, currency = 'usd' } = req.body;
@@ -77,6 +148,7 @@ router.post('/process-payment', async (req, res) => {
     if (paymentIntent.status === 'succeeded') {
       // Update order payment status and details
       order.paymentStatus = 'paid';
+      order.status = 'Confirmed';
       order.paymentDetails = {
         paymentMethod: paymentMethodType,
         amountPaid: amount / 100,
@@ -86,8 +158,11 @@ router.post('/process-payment', async (req, res) => {
       };
       await order.save();
 
-      // Optionally trigger order fulfillment logic here (webhook will also run)
-      return res.json({ success: true, paymentIntentId: paymentIntent.id });
+      return res.json({
+        success: true,
+        paymentIntentId: paymentIntent.id,
+        redirectUrl: PAYMENT_SUCCESS_URL
+      });
     }
 
     // If additional action required (3DS), return the client_secret and status for frontend to handle
@@ -109,4 +184,372 @@ router.post('/process-payment', async (req, res) => {
   }
 });
 
+// ============================================================
+// NEW ENDPOINTS FOR CART-BASED PAYMENT INTENT FLOW
+// ============================================================
+
+/**
+ * Create PaymentIntent from cart contents
+ * POST /api/checkout-direct/create-payment-intent-from-cart
+ * 
+ * Request body:
+ * - sessionId: Cart session ID (for guest users)
+ * - userId: User ID (for authenticated users)
+ * - currency: Optional, defaults to 'usd'
+ * - shippingDetails: Optional shipping information
+ * 
+ * Response:
+ * - clientSecret: Stripe client secret for frontend confirmation
+ * - paymentIntentId: Payment Intent ID
+ * - orderId: Created order ID
+ * - orderSummary: Order totals breakdown
+ */
+router.post('/create-payment-intent-from-cart', async (req, res) => {
+  try {
+    const { sessionId, userId, currency = 'usd', shippingDetails } = req.body;
+
+    if (!sessionId && !userId) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId or userId is required'
+      });
+    }
+
+    // Find cart
+    const cartQuery = userId
+      ? { userId: new mongoose.Types.ObjectId(userId), isCheckedOut: { $ne: true } }
+      : { sessionId, isCheckedOut: { $ne: true } };
+
+    const cart = await Cart.findOne(cartQuery);
+
+    if (!cart) {
+      return res.status(404).json({ success: false, error: 'Cart not found' });
+    }
+
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({ success: false, error: 'Cart is empty' });
+    }
+
+    // Get customer info if userId provided
+    let customer = null;
+    if (userId) {
+      customer = await User.findById(userId);
+    }
+
+    // Compute cart totals
+    const { subtotal, itemsWithPrices } = await computeCartTotal(cart);
+
+    // Apply coupon discount if present
+    let discountAmount = 0;
+    let finalTotal = subtotal;
+
+    if (cart.coupon?.code) {
+      const coupon = await Coupon.findOne({
+        couponCode: cart.coupon.code,
+        isActive: true
+      });
+
+      if (coupon) {
+        if (coupon.discountType === 'Percentage') {
+          discountAmount = (subtotal * coupon.discountValue) / 100;
+        } else if (coupon.discountType === 'Flat') {
+          discountAmount = Math.min(coupon.discountValue, subtotal);
+        }
+        finalTotal = subtotal - discountAmount;
+      }
+    }
+
+    const amountInCents = Math.round(finalTotal * 100);
+
+    if (amountInCents <= 0) {
+      return res.status(400).json({ success: false, error: 'Order amount invalid' });
+    }
+
+    // Create order first
+    const orderProducts = [];
+    for (const itemData of itemsWithPrices) {
+      const { product, calculatedPrice, quantity, selectedVariant, productId } = itemData;
+      if (product) {
+        orderProducts.push({
+          productId: productId,
+          quantity: quantity,
+          type: product.type || 'Premade',
+          priceAtTime: calculatedPrice,
+          imageUrl: product.images?.[0] || null,
+          productDetails: {
+            title: product.title || product.name,
+            name: product.name || product.title,
+            description: product.description,
+            images: product.images || [],
+            category: product.category,
+            material: product.material,
+            price: calculatedPrice,
+            selectedVariant: selectedVariant
+          }
+        });
+      }
+    }
+
+    const order = new Order({
+      orderId: uuidv1(),
+      customer: userId || null,
+      products: orderProducts,
+      total: finalTotal,
+      subtotal: subtotal,
+      discount: discountAmount,
+      coupon: cart.coupon || null,
+      shippingDetails: shippingDetails || {
+        estimatedDeliveryDays: 5,
+        shippingMethod: 'Standard',
+        shippingCost: 0
+      },
+      paymetmethod: 'stripe',
+      status: 'Pending',
+      paymentStatus: 'pending',
+      customerData: {
+        email: customer?.email,
+        name: customer?.name || customer?.firstName,
+        phone: customer?.phone
+      },
+      cartId: cart._id,
+      createdBy: userId || null,
+      updatedBy: userId || null,
+      referenceId: uuidv1()
+    });
+
+    await order.save();
+
+    // Create Payment Intent
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: amountInCents,
+      currency: 'usd',
+      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'], // Explicit types can help show Affirm in simulation if automatic defaults hide it
+      // automatic_payment_methods: { enabled: true }, // Commented out to use explicit types for testing
+      metadata: {
+        orderId: order.orderId,
+        cartId: cart._id.toString(),
+        userId: userId?.toString() || 'guest',
+        sessionId: sessionId || ''
+      },
+      receipt_email: customer?.email || null,
+      description: `Celora Jewelry - Order ${order.orderId}`
+    });
+
+    // Store payment intent ID on order
+    order.stripePaymentIntentId = paymentIntent.id;
+    await order.save();
+
+    // Mark cart with pending checkout
+    cart.pendingCheckoutSessionId = paymentIntent.id;
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    console.log(`✅ Created Payment Intent ${paymentIntent.id} for Order ${order.orderId}`);
+
+    res.json({
+      success: true,
+      clientSecret: paymentIntent.client_secret,
+      paymentIntentId: paymentIntent.id,
+      orderId: order.orderId,
+      orderSummary: {
+        subtotal,
+        discount: discountAmount,
+        total: finalTotal,
+        itemCount: cart.items.length,
+        couponApplied: cart.coupon?.code || null
+      },
+      successUrl: PAYMENT_SUCCESS_URL
+    });
+
+  } catch (err) {
+    console.error('create-payment-intent-from-cart error:', err);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to create payment intent',
+      details: err.message
+    });
+  }
+});
+
+/**
+ * Confirm payment after frontend Stripe confirmation
+ * POST /api/checkout-direct/confirm-payment
+ * 
+ * This endpoint is called after the frontend successfully confirms the payment with Stripe.
+ * It updates the order status and marks the cart as checked out.
+ * 
+ * Request body:
+ * - paymentIntentId: Stripe Payment Intent ID
+ * - orderId: Order ID (optional, will be looked up from payment intent metadata)
+ * 
+ * Response:
+ * - success: boolean
+ * - order: Order details
+ * - redirectUrl: URL to redirect to after confirmation
+ */
+router.post('/confirm-payment', async (req, res) => {
+  try {
+    const { paymentIntentId, orderId } = req.body;
+
+    if (!paymentIntentId) {
+      return res.status(400).json({
+        success: false,
+        error: 'paymentIntentId is required'
+      });
+    }
+
+    // Retrieve payment intent from Stripe to verify status
+    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+
+    if (paymentIntent.status !== 'succeeded') {
+      return res.status(400).json({
+        success: false,
+        error: 'Payment not successful',
+        status: paymentIntent.status
+      });
+    }
+
+    // Find order by payment intent ID or orderId
+    const orderQuery = orderId
+      ? { orderId }
+      : { stripePaymentIntentId: paymentIntentId };
+
+    const order = await Order.findOne(orderQuery);
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        error: 'Order not found'
+      });
+    }
+
+    // Update order status
+    order.status = 'Confirmed';
+    order.paymentStatus = 'paid';
+
+    // Dynamically determine the payment method used (e.g., 'card', 'affirm', 'cashapp')
+    const charge = paymentIntent.charges?.data?.[0];
+    const actualPaymentMethod = charge?.payment_method_details?.type ||
+      paymentIntent.payment_method_types?.[0] ||
+      'card';
+
+    order.paymentDetails = {
+      paymentMethod: actualPaymentMethod,
+      amountPaid: paymentIntent.amount / 100,
+      currency: paymentIntent.currency,
+      createdOn: new Date(),
+      stripePaymentIntentId: paymentIntent.id,
+      receiptUrl: charge?.receipt_url,
+
+      // Detailed fields for a "proper" update
+      chargeId: charge?.id,
+      paymentIntentStatus: paymentIntent.status,
+      paymentConfirmedAt: new Date(),
+
+      // Card specific info (works for cards, ignores for BNPL like Affirm)
+      cardLast4: charge?.payment_method_details?.card?.last4,
+      cardBrand: charge?.payment_method_details?.card?.brand,
+
+      // Risk & Transaction tracking
+      riskLevel: charge?.outcome?.risk_level,
+      riskScore: charge?.outcome?.risk_score,
+      balanceTransaction: charge?.balance_transaction,
+      receiptEmail: paymentIntent.receipt_email || order.customerData?.email,
+
+      // Audit
+      paymentSource: 'direct_confirmation'
+    };
+
+    // Safety check for progress object to avoid validation errors
+    if (!order.progress) {
+      order.progress = {};
+    }
+
+    order.progress.confirmed = {
+      date: new Date(),
+      status: `Payment confirmed via ${actualPaymentMethod}`
+    };
+
+    // Explicitly mark as modified since we changed a nested property
+    order.markModified('progress');
+    order.updatedOn = new Date();
+    await order.save();
+
+    // Mark cart as checked out
+    // Mark cart as checked out and clear items
+    if (order.cartId) {
+      await Cart.updateOne(
+        { _id: order.cartId },
+        {
+          isCheckedOut: true,
+          items: [], // Clear items to match old flow behavior
+          $unset: { pendingCheckoutSessionId: 1 },
+          updatedOn: new Date()
+        }
+      );
+    } else {
+      // Try to find cart by pending checkout session ID
+      await Cart.updateOne(
+        { pendingCheckoutSessionId: paymentIntentId },
+        {
+          isCheckedOut: true,
+          items: [], // Clear items to match old flow behavior
+          $unset: { pendingCheckoutSessionId: 1 },
+          updatedOn: new Date()
+        }
+      );
+    }
+
+    console.log(`✅ Payment confirmed for Order ${order.orderId}`);
+
+    res.json({
+      success: true,
+      message: 'Payment confirmed successfully',
+      order: {
+        orderId: order.orderId,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        total: order.total,
+        customerData: order.customerData
+      },
+      redirectUrl: PAYMENT_SUCCESS_URL
+    });
+
+  } catch (err) {
+    console.error('confirm-payment error:', err);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to confirm payment',
+      details: err.message
+    });
+  }
+});
+
+/**
+ * Get payment intent status
+ * GET /api/checkout-direct/payment-status/:paymentIntentId
+ */
+router.get('/payment-status/:paymentIntentId', async (req, res) => {
+  try {
+    const { paymentIntentId } = req.params;
+
+    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    const order = await Order.findOne({ stripePaymentIntentId: paymentIntentId });
+
+    res.json({
+      success: true,
+      status: paymentIntent.status,
+      order: order ? {
+        orderId: order.orderId,
+        status: order.status,
+        paymentStatus: order.paymentStatus
+      } : null
+    });
+  } catch (err) {
+    console.error('payment-status error:', err);
+    res.status(500).json({ success: false, error: 'Failed to get payment status' });
+  }
+});
+
 module.exports = router;
+

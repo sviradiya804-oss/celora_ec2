@@ -15,7 +15,7 @@ const { checkPermission } = require('../middlewares/permissionMiddleware');
 const checkPaymentAdminPermission = async (req, res, next) => {
   try {
     if (!req.user) {
-      return res.status(401).json({ 
+      return res.status(401).json({
         success: false,
         message: 'Authentication required',
         error: 'No user found in request'
@@ -25,9 +25,9 @@ const checkPaymentAdminPermission = async (req, res, next) => {
     // Get the user with populated role
     const User = require('../models/User');
     const populatedUser = await User.findById(req.user._id).populate('role');
-    
+
     if (!populatedUser) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         success: false,
         message: 'Access denied: User not found',
         userId: req.user._id
@@ -35,62 +35,62 @@ const checkPaymentAdminPermission = async (req, res, next) => {
     }
 
     if (!populatedUser.role) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         success: false,
         message: 'Access denied: No role assigned to user',
         userId: populatedUser._id,
         userEmail: populatedUser.email
       });
 
-// Public order tracking endpoint - returns concise tracking & payment info
-router.get("/track-order/:orderId", async (req, res) => {
-  try {
-    const { orderId } = req.params;
-    const order = await Order.findOne({ orderId })
-      .select('orderId status paymentStatus total progress invoicePath paymentDetails products createdOn updatedOn')
-      .populate('customer', 'firstName lastName email');
+      // Public order tracking endpoint - returns concise tracking & payment info
+      router.get("/track-order/:orderId", async (req, res) => {
+        try {
+          const { orderId } = req.params;
+          const order = await Order.findOne({ orderId })
+            .select('orderId status paymentStatus total progress invoicePath paymentDetails products createdOn updatedOn')
+            .populate('customer', 'firstName lastName email');
 
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found'
+          if (!order) {
+            return res.status(404).json({
+              success: false,
+              message: 'Order not found'
+            });
+          }
+
+          const trackingId = order.progress?.outForDelivery?.trackingId || order.progress?.trackingId || null;
+          const trackingLink = order.progress?.outForDelivery?.trackingLink || null;
+
+          return res.json({
+            success: true,
+            tracking: {
+              orderId: order.orderId,
+              status: order.status,
+              paymentStatus: order.paymentStatus,
+              total: order.total,
+              createdOn: order.createdOn,
+              updatedOn: order.updatedOn,
+              trackingId,
+              trackingLink,
+              progress: order.progress || {},
+              invoiceUrl: order.invoicePath || null,
+              productCount: order.products?.length || 0
+            }
+          });
+        } catch (error) {
+          console.error('Track order error:', error);
+          return res.status(500).json({
+            success: false,
+            message: 'Failed to fetch tracking info',
+            error: error.message
+          });
+        }
       });
     }
 
-    const trackingId = order.progress?.outForDelivery?.trackingId || order.progress?.trackingId || null;
-    const trackingLink = order.progress?.outForDelivery?.trackingLink || null;
-
-    return res.json({
-      success: true,
-      tracking: {
-        orderId: order.orderId,
-        status: order.status,
-        paymentStatus: order.paymentStatus,
-        total: order.total,
-        createdOn: order.createdOn,
-        updatedOn: order.updatedOn,
-        trackingId,
-        trackingLink,
-        progress: order.progress || {},
-        invoiceUrl: order.invoicePath || null,
-        productCount: order.products?.length || 0
-      }
-    });
-  } catch (error) {
-    console.error('Track order error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to fetch tracking info',
-      error: error.message
-    });
-  }
-});
-    }
-
     const rolePermissions = populatedUser.role.permissions;
-    
+
     if (!Array.isArray(rolePermissions)) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         success: false,
         message: 'Access denied: Invalid role permissions structure',
         roleName: populatedUser.role.name,
@@ -105,7 +105,7 @@ router.get("/track-order/:orderId", async (req, res) => {
     });
 
     if (!hasPaymentAdminPermission) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         success: false,
         message: 'Access denied: Payment admin permission required',
         requiredPermission: 'payments:admin',
@@ -124,7 +124,7 @@ router.get("/track-order/:orderId", async (req, res) => {
     next();
   } catch (error) {
     console.error('Error in payment admin permission check:', error);
-    return res.status(500).json({ 
+    return res.status(500).json({
       success: false,
       message: 'Internal server error during permission check',
       error: error.message
@@ -136,12 +136,16 @@ require("dotenv").config();
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
+// Payment redirect URLs
+const PAYMENT_SUCCESS_URL = process.env.PAYMENT_SUCCESS_URL || 'https://celorajewelry.com/payment-success/thankyou';
+const PAYMENT_CANCEL_URL = process.env.PAYMENT_CANCEL_URL || 'https://celorajewelry.com/payment-cancel';
+
 // Debug endpoint to check user permissions (for development/testing)
 router.get("/debug/permissions", authMiddleware.protect, async (req, res) => {
   try {
     const User = require('../models/User');
     const populatedUser = await User.findById(req.user._id).populate('role');
-    
+
     if (!populatedUser) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -153,7 +157,7 @@ router.get("/debug/permissions", authMiddleware.protect, async (req, res) => {
       roleId: populatedUser.role?._id,
       permissions: populatedUser.role?.permissions || [],
       paymentPermissions: populatedUser.role?.permissions?.filter(p => p.resource === 'payments') || [],
-      hasPaymentAdminPermission: populatedUser.role?.permissions?.some(p => 
+      hasPaymentAdminPermission: populatedUser.role?.permissions?.some(p =>
         p.resource === 'payments' && p.actions?.includes('admin')
       ) || false
     };
@@ -185,7 +189,7 @@ const fileFilter = (req, file, cb) => {
   cb(null, true);
 };
 
-const upload = multer({ 
+const upload = multer({
   storage: storage,
   fileFilter: fileFilter,
   limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit
@@ -194,6 +198,93 @@ const upload = multer({
 // Create models using your schema system
 const Order = mongoose.models.orderModel || mongoose.model('orderModel', Schema.order, 'orders');
 const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
+const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', Schema.jewelry, 'jewelrys');
+const Product = mongoose.models.productModel || mongoose.model('productModel', Schema.product, 'products');
+
+// Helper to compute cart total securely
+async function computeCartTotal(cart) {
+  let subtotal = 0;
+  let totalItems = 0;
+
+  for (const item of cart.items) {
+    const qty = item.quantity || 1;
+    let price = item.priceAtTime || 0;
+
+    // Optional: Re-verify price from DB if needed
+    // const prod = await Jewelry.findById(item.productId) || await Product.findById(item.productId);
+    // if (prod) price = prod.price;
+
+    if (price > 0) {
+      subtotal += price * qty;
+      totalItems += qty;
+    }
+  }
+
+  // Add tax, shipping logic here if needed
+  return Math.round(subtotal * 100); // Return in cents
+}
+
+// Create a robust PaymentIntent for Checkout (Server-side calculation)
+router.post("/create-checkout-intent", async (req, res) => {
+  try {
+    const { cartId, userId } = req.body; // or get userId from req.user
+
+    // 1. Validate User/Cart
+    let query = {};
+    if (cartId) query._id = cartId;
+    else if (userId) query.userId = userId;
+    else if (req.user) query.userId = req.user._id;
+
+    if (Object.keys(query).length === 0) {
+      return res.status(400).json({ error: "Cart ID or User ID required" });
+    }
+
+    const cart = await Cart.findOne(query);
+    if (!cart) {
+      return res.status(404).json({ error: "Cart not found" });
+    }
+
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({ error: "Cart is empty" });
+    }
+
+    // 2. Calculate Amount Securely
+    const amountInCents = await computeCartTotal(cart);
+
+    if (amountInCents < 50) { // Stripe minimum is usually around 50 cents
+      return res.status(400).json({ error: "Order amount too low" });
+    }
+
+    const currency = "usd"; // Or dynamic based on user settings
+
+    // 3. Create or Update PaymentIntent
+    // If cart has an existing intent that is incomplete, we could reuse it, 
+    // but often safer to create new or update if ID exists.
+
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: amountInCents,
+      currency: currency,
+      automatic_payment_methods: { enabled: true },
+      metadata: {
+        cartId: cart._id.toString(),
+        userId: cart.userId ? cart.userId.toString() : (userId || 'guest'),
+        orderId: `ORD-${Date.now()}` // Temporary reference
+      }
+    });
+
+    // 4. Return Client Secret
+    res.json({
+      clientSecret: paymentIntent.client_secret,
+      amount: amountInCents / 100,
+      currency: currency,
+      cartItemCount: cart.items.length
+    });
+
+  } catch (error) {
+    console.error("Checkout Intent Error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
 
 
 // Create a PaymentIntent
@@ -269,19 +360,19 @@ router.post("/webhook", async (req, res) => {
 
   let event;
   let rawBody = req.body;
-  
+
   console.log("Received webhook - raw body type:", typeof req.body);
   console.log("Received webhook - is Buffer:", Buffer.isBuffer(req.body));
-  
+
   // Handle the case where Express serializes Buffer as {type: 'Buffer', data: [...]}
   if (typeof req.body === 'object' && req.body.type === 'Buffer' && Array.isArray(req.body.data)) {
     rawBody = Buffer.from(req.body.data);
     console.log("✅ Reconstructed Buffer from serialized data");
   }
-  
+
   console.log("Final body type:", typeof rawBody);
   console.log("Final body is Buffer:", Buffer.isBuffer(rawBody));
-  
+
   try {
     event = stripe.webhooks.constructEvent(rawBody, sig, endpointSecret);
     console.log("✅ Signature verification successful");
@@ -329,7 +420,7 @@ router.post("/webhook", async (req, res) => {
 // Handle successful checkout session completion
 async function handleCheckoutSessionCompleted(session) {
   console.log("Processing checkout session completed:", session.id);
-  
+
   try {
     // Find the order using session ID
     const order = await Order.findOne({ stripeSessionId: session.id });
@@ -341,20 +432,15 @@ async function handleCheckoutSessionCompleted(session) {
     // Update order status to confirmed
     order.status = "Confirmed";
     order.paymentStatus = "paid";
-    
-    // Initialize progress object properly to avoid undefined validation errors
-    // Completely clear any existing progress with undefined values
-    order.progress = undefined;
-    order.markModified('progress');
-    
-    // Set clean new progress object
-    order.progress = {
-      confirmed: {
-        date: new Date(),
-        status: "Payment confirmed successfully"
-      }
+
+    // Update progress safely
+    if (!order.progress) order.progress = {};
+    order.progress.confirmed = {
+      date: new Date(),
+      status: "Payment confirmed successfully"
     };
-    
+    order.markModified('progress');
+
     order.updatedOn = new Date();
     order.updatedBy = order.customer;
 
@@ -377,22 +463,22 @@ async function handleCheckoutSessionCompleted(session) {
       currency: session.currency,
       paymentStatus: session.payment_status,
       paymentMethod: session.payment_method_types[0] || 'card',
-      
+
       // Additional payment information
       paymentCreatedAt: paymentIntentDetails ? new Date(paymentIntentDetails.created * 1000) : new Date(),
       paymentConfirmedAt: new Date(),
-      
+
       // Stripe payment intent details
       paymentIntentStatus: paymentIntentDetails?.status,
       paymentIntentAmount: paymentIntentDetails ? paymentIntentDetails.amount / 100 : session.amount_total / 100,
       paymentIntentCurrency: paymentIntentDetails?.currency || session.currency,
-      
+
       // Customer details from session
       customerStripeId: session.customer,
       customerEmail: session.customer_details?.email,
       customerName: session.customer_details?.name,
       customerPhone: session.customer_details?.phone,
-      
+
       // Billing details
       billingAddress: session.customer_details?.address ? {
         line1: session.customer_details.address.line1,
@@ -402,7 +488,7 @@ async function handleCheckoutSessionCompleted(session) {
         postal_code: session.customer_details.address.postal_code,
         country: session.customer_details.address.country
       } : null,
-      
+
       // Shipping details
       shippingAddress: session.shipping_details?.address ? {
         line1: session.shipping_details.address.line1,
@@ -412,22 +498,22 @@ async function handleCheckoutSessionCompleted(session) {
         postal_code: session.shipping_details.address.postal_code,
         country: session.shipping_details.address.country
       } : null,
-      
+
       // Payment method details (if available)
       paymentMethodDetails: paymentIntentDetails?.charges?.data?.[0]?.payment_method_details || null,
-      
+
       // Transaction fees and net amount
       applicationFee: paymentIntentDetails?.application_fee_amount ? paymentIntentDetails.application_fee_amount / 100 : null,
       stripeFee: paymentIntentDetails?.charges?.data?.[0]?.balance_transaction ? 'Will be calculated' : null,
-      
+
       // Metadata
       sessionMetadata: session.metadata || {},
       paymentIntentMetadata: paymentIntentDetails?.metadata || {},
-      
+
       // Receipt information
       receiptEmail: paymentIntentDetails?.receipt_email || session.customer_details?.email,
       receiptUrl: paymentIntentDetails?.charges?.data?.[0]?.receipt_url,
-      
+
       // Risk assessment
       riskLevel: paymentIntentDetails?.charges?.data?.[0]?.outcome?.risk_level,
       riskScore: paymentIntentDetails?.charges?.data?.[0]?.outcome?.risk_score
@@ -474,49 +560,49 @@ async function handleCheckoutSessionCompleted(session) {
           couponCode: order.couponCode || null,
           status: order.status,
           newStatus: 'Confirmed',
-          
+
           // Customer details
           customerDetails: {
             name: customer.firstName ? `${customer.firstName} ${customer.lastName || ''}`.trim() : customer.name,
             email: customer.email,
             phone: customer.phone || session.customer_details?.phone || null,
-            address: session.shipping_details ? 
-              `${session.shipping_details.address.line1}${session.shipping_details.address.line2 ? ', ' + session.shipping_details.address.line2 : ''}, ${session.shipping_details.address.city}, ${session.shipping_details.address.state} ${session.shipping_details.address.postal_code}, ${session.shipping_details.address.country}` : 
+            address: session.shipping_details ?
+              `${session.shipping_details.address.line1}${session.shipping_details.address.line2 ? ', ' + session.shipping_details.address.line2 : ''}, ${session.shipping_details.address.city}, ${session.shipping_details.address.state} ${session.shipping_details.address.postal_code}, ${session.shipping_details.address.country}` :
               null
           },
-          
+
           // Payment information
           paymentInfo: {
             method: session.payment_method_types[0] === 'card' ? 'Credit/Debit Card' : session.payment_method_types[0],
             amountPaid: '$' + (session.amount_total / 100).toFixed(2),
             status: 'Paid Successfully'
           },
-          
+
           // Products data formatted for template
           products: emailProducts,
           hasProducts: emailProducts.length > 0,
           hasMultipleProducts: emailProducts.length > 1,
           productCount: emailProducts.length,
-          
+
           // Company details
           companyName: 'Celora Jewelry',
           currentYear: new Date().getFullYear(),
-          
+
           // Track order URL
           trackOrderUrl: `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/track-order/${order.orderId}`,
-          
+
           trackingInfo: 'Your order is being processed and you will receive tracking information soon.'
         }
       );
 
       console.log("Order confirmation email sent to:", customer.email);
-      
+
       // Generate and send invoice PDF - with enhanced error handling and retry logic
       try {
         console.log("Starting invoice generation process for order:", order.orderId);
-        
+
         const { generateInvoiceToAzure } = require('../utils/generateInvoiceFromHTML');
-        
+
         // Prepare comprehensive order data for invoice
         const enhancedOrder = {
           ...order.toObject(),
@@ -526,8 +612,8 @@ async function handleCheckoutSessionCompleted(session) {
             email: customer.email,
             phone: customer.phone || session.customer_details?.phone || null
           },
-          shippingAddress: session.shipping_details ? 
-            `${session.shipping_details.address.line1}${session.shipping_details.address.line2 ? ', ' + session.shipping_details.address.line2 : ''}, ${session.shipping_details.address.city}, ${session.shipping_details.address.state} ${session.shipping_details.address.postal_code}, ${session.shipping_details.address.country}` : 
+          shippingAddress: session.shipping_details ?
+            `${session.shipping_details.address.line1}${session.shipping_details.address.line2 ? ', ' + session.shipping_details.address.line2 : ''}, ${session.shipping_details.address.city}, ${session.shipping_details.address.state} ${session.shipping_details.address.postal_code}, ${session.shipping_details.address.country}` :
             null,
           paymentDetails: {
             ...order.paymentDetails,
@@ -537,18 +623,18 @@ async function handleCheckoutSessionCompleted(session) {
             transactionId: session.payment_intent || session.id
           }
         };
-        
+
         console.log("Generating PDF invoice...");
-        
+
         // Generate PDF and upload to Azure
         const invoiceResult = await generateInvoiceToAzure(enhancedOrder);
-        
+
         if (!invoiceResult || !invoiceResult.buffer) {
           throw new Error('Invoice PDF generation failed - no buffer returned');
         }
-        
+
         console.log("PDF generated successfully, sending invoice email...");
-        
+
         // Send invoice email with PDF buffer
         await emailService.sendInvoiceEmailWithBuffer(
           customer.email,
@@ -557,13 +643,13 @@ async function handleCheckoutSessionCompleted(session) {
           invoiceResult.buffer,
           invoiceResult.filename
         );
-        
+
         // Store Azure URL in order for future reference
         if (invoiceResult.url) {
           order.invoicePath = invoiceResult.url;
           await order.save();
         }
-        
+
         // Log successful invoice email in order
         order.emailLog.push({
           stage: 'invoice_sent',
@@ -574,12 +660,12 @@ async function handleCheckoutSessionCompleted(session) {
           recipient: customer.email
         });
         await order.save();
-        
+
         console.log("✅ Invoice PDF generated, uploaded to Azure, and emailed successfully to:", customer.email);
-        
+
       } catch (invoiceError) {
         console.error("❌ Failed to generate or send invoice:", invoiceError);
-        
+
         // Log failed invoice attempt in order
         order.emailLog.push({
           stage: 'invoice_failed',
@@ -589,11 +675,11 @@ async function handleCheckoutSessionCompleted(session) {
           recipient: customer.email
         });
         await order.save();
-        
+
         // Try to send a simple invoice notification without PDF as fallback
         try {
           console.log("Attempting to send invoice notification without PDF as fallback...");
-          
+
           await emailService.sendEmail(
             customer.email,
             `Invoice for Order ${order.orderId}`,
@@ -611,9 +697,9 @@ async function handleCheckoutSessionCompleted(session) {
               currentYear: new Date().getFullYear()
             }
           );
-          
+
           console.log("✅ Invoice notification fallback sent successfully");
-          
+
         } catch (fallbackError) {
           console.error("❌ Invoice notification fallback also failed:", fallbackError);
         }
@@ -627,14 +713,14 @@ async function handleCheckoutSessionCompleted(session) {
         // Option 1: Mark cart as checked out (keeps history)
         await Cart.findOneAndUpdate(
           { _id: cartId },
-          { 
-            isCheckedOut: true, 
+          {
+            isCheckedOut: true,
             items: [], // Clear all items from cart
             updatedOn: new Date(),
             $unset: { pendingCheckoutSessionId: 1 } // Remove pending session
           }
         );
-        
+
         console.log(`✅ Cart cleared successfully for order ${order.orderId}`);
       }
     } catch (cartError) {
@@ -651,18 +737,20 @@ async function handleCheckoutSessionCompleted(session) {
 // Handle successful payment intent
 async function handlePaymentSucceeded(paymentIntent) {
   console.log("Payment succeeded:", paymentIntent.id);
-  
+
   try {
-    // Find order by payment intent ID if you store it
-    const order = await Order.findOne({ 
+    // Find order by various identifiers
+    const order = await Order.findOne({
       $or: [
         { stripePaymentIntentId: paymentIntent.id },
-        { stripeSessionId: paymentIntent.metadata?.sessionId }
+        { orderId: paymentIntent.metadata?.orderId }, // Added for robust matching
+        { stripeSessionId: paymentIntent.metadata?.sessionId },
+        { referenceId: paymentIntent.metadata?.orderId }
       ]
     });
 
     if (!order) {
-      console.log("No order found for payment intent:", paymentIntent.id);
+      console.warn(`[Webhook Warning] No order found for PI ${paymentIntent.id}. Metadata:`, paymentIntent.metadata);
       return;
     }
 
@@ -682,12 +770,12 @@ async function handlePaymentSucceeded(paymentIntent) {
       order.status = "Confirmed";
       order.paymentStatus = "paid";
       order.updatedOn = new Date();
-      
+
       // Store/update comprehensive payment details from payment intent
       if (!order.paymentDetails) {
         order.paymentDetails = {};
       }
-      
+
       // Update payment details with payment intent information
       order.paymentDetails = {
         ...order.paymentDetails,
@@ -695,65 +783,78 @@ async function handlePaymentSucceeded(paymentIntent) {
         paymentIntentStatus: paymentIntent.status,
         amountPaid: paymentIntent.amount / 100, // Convert from cents
         currency: paymentIntent.currency,
-        paymentMethod: paymentIntent.payment_method_types?.[0] || 'card',
+        paymentMethod: paymentIntent.charges?.data?.[0]?.payment_method_details?.type || paymentIntent.payment_method_types?.[0] || 'card',
         paymentConfirmedAt: new Date(),
-        
+
         // Payment intent specific details
         paymentIntentCreatedAt: new Date(paymentIntent.created * 1000),
         paymentIntentAmount: paymentIntent.amount / 100,
         paymentIntentCurrency: paymentIntent.currency,
-        
+
         // Charge details (if available)
         chargeId: paymentIntent.charges?.data?.[0]?.id,
         chargeAmount: paymentIntent.charges?.data?.[0]?.amount ? paymentIntent.charges.data[0].amount / 100 : null,
         chargeCreated: paymentIntent.charges?.data?.[0]?.created ? new Date(paymentIntent.charges.data[0].created * 1000) : null,
-        
+
         // Payment method details
         paymentMethodDetails: paymentIntent.charges?.data?.[0]?.payment_method_details || null,
-        
+
         // Customer information
         receiptEmail: paymentIntent.receipt_email,
         receiptUrl: paymentIntent.charges?.data?.[0]?.receipt_url,
-        
+
         // Risk assessment
         riskLevel: paymentIntent.charges?.data?.[0]?.outcome?.risk_level,
         riskScore: paymentIntent.charges?.data?.[0]?.outcome?.risk_score,
         networkStatus: paymentIntent.charges?.data?.[0]?.outcome?.network_status,
         sellerMessage: paymentIntent.charges?.data?.[0]?.outcome?.seller_message,
-        
+
         // Transaction details
         balanceTransaction: paymentIntent.charges?.data?.[0]?.balance_transaction,
         applicationFee: paymentIntent.application_fee_amount ? paymentIntent.application_fee_amount / 100 : null,
-        
+
         // Metadata
         paymentIntentMetadata: paymentIntent.metadata || {},
-        
+
         // Processing details
         processingMethod: paymentIntent.automatic_payment_methods?.enabled ? 'automatic' : 'manual',
         confirmationMethod: paymentIntent.confirmation_method,
         captureMethod: paymentIntent.capture_method,
-        
+
         // Additional tracking
         lastUpdated: new Date(),
         paymentSource: 'payment_intent_webhook'
       };
-      
-      // Initialize progress properly to avoid validation errors
-      // Completely clear any existing progress with undefined values  
-      order.progress = undefined;
-      order.markModified('progress');
-      
-      // Set clean new progress object
-      order.progress = {
-        confirmed: {
-          date: new Date(),
-          status: "Payment confirmed via payment intent"
-        }
+
+      // Update progress safely
+      if (!order.progress) order.progress = {};
+      order.progress.confirmed = {
+        date: new Date(),
+        status: "Payment confirmed via payment intent"
       };
-      
+      order.markModified('progress');
+
       await order.save();
-      
-      console.log("Order status updated to Confirmed with comprehensive payment details:", order.orderId);
+      console.log("Order status updated to Confirmed:", order.orderId);
+
+      // Clear the cart after successful payment
+      try {
+        const cartId = paymentIntent.metadata?.cartId || order.cartId;
+        if (cartId) {
+          await Cart.findOneAndUpdate(
+            { _id: cartId },
+            {
+              isCheckedOut: true,
+              items: [],
+              updatedOn: new Date(),
+              $unset: { pendingCheckoutSessionId: 1 }
+            }
+          );
+          console.log(`✅ Cart ${cartId} cleared successfully`);
+        }
+      } catch (cartError) {
+        console.warn("Failed to clear cart after payment (not critical):", cartError.message);
+      }
     }
   } catch (error) {
     console.error("Error in handlePaymentSucceeded:", error);
@@ -763,10 +864,10 @@ async function handlePaymentSucceeded(paymentIntent) {
 // Handle failed payment
 async function handlePaymentFailed(paymentIntent) {
   console.log("Payment failed:", paymentIntent.id);
-  
+
   try {
     // Find order by payment intent ID
-    const order = await Order.findOne({ 
+    const order = await Order.findOne({
       $or: [
         { stripePaymentIntentId: paymentIntent.id },
         { stripeSessionId: paymentIntent.metadata?.sessionId }
@@ -793,7 +894,7 @@ async function handlePaymentFailed(paymentIntent) {
         if (cartId) {
           await Cart.updateOne(
             { _id: cartId },
-            { 
+            {
               $unset: { pendingCheckoutSessionId: 1 },
               updatedOn: new Date()
               // Keep items intact so user can retry
@@ -832,11 +933,11 @@ async function handlePaymentFailed(paymentIntent) {
 // Handle charge disputes
 async function handleChargeDispute(dispute) {
   console.log("Charge dispute created:", dispute.id);
-  
+
   try {
     // Find order by charge ID
-    const order = await Order.findOne({ 
-      "paymentDetails.chargeId": dispute.charge 
+    const order = await Order.findOne({
+      "paymentDetails.chargeId": dispute.charge
     });
 
     if (order) {
@@ -871,10 +972,10 @@ router.get("/status/:sessionId", async (req, res) => {
   try {
     console.log("Checking payment status for session:", req.params.sessionId);
     const { sessionId } = req.params;
-    
+
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     const order = await Order.findOne({ stripeSessionId: sessionId });
-    
+
     res.json({
       success: true,
       paymentStatus: session.payment_status,
@@ -893,27 +994,27 @@ router.get("/success/:sessionId?", async (req, res) => {
   try {
     // Get session ID from either path parameter or query parameter
     const sessionId = req.params.sessionId || req.query.session_id;
-    
+
     if (!sessionId) {
-      return res.status(400).json({ 
-        success: false, 
-        error: "Session ID is required" 
+      return res.status(400).json({
+        success: false,
+        error: "Session ID is required"
       });
     }
 
     console.log("Checking success for session:", sessionId);
-    
+
     // Retrieve session details from Stripe
     const session = await stripe.checkout.sessions.retrieve(sessionId);
-    
+
     // Find the corresponding order
     const order = await Order.findOne({ stripeSessionId: sessionId })
       .populate('customer', 'firstName lastName email');
 
     if (!order) {
-      return res.status(404).json({ 
-        success: false, 
-        error: "Order not found for this session" 
+      return res.status(404).json({
+        success: false,
+        error: "Order not found for this session"
       });
     }
 
@@ -928,12 +1029,12 @@ router.get("/success/:sessionId?", async (req, res) => {
       const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
       await Cart.updateOne(
         { pendingCheckoutSessionId: sessionId },
-        { 
+        {
           isCheckedOut: true,
           updatedOn: new Date()
         }
       );
-      
+
       console.log(`Cart marked as checked out for successful payment session: ${sessionId}`);
     }
 
@@ -958,10 +1059,10 @@ router.get("/success/:sessionId?", async (req, res) => {
 
   } catch (error) {
     console.error("Success route error:", error);
-    res.status(500).json({ 
-      success: false, 
+    res.status(500).json({
+      success: false,
       error: "Failed to process success callback",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -972,17 +1073,17 @@ router.get("/failed/:sessionId?", async (req, res) => {
   try {
     // Get session ID from either path parameter or query parameter
     const sessionId = req.params.sessionId || req.query.session_id;
-    
+
     if (!sessionId) {
-      return res.status(400).json({ 
-        success: false, 
-        error: "Session ID is required" 
+      return res.status(400).json({
+        success: false,
+        error: "Session ID is required"
       });
     }
-    
+
     // Retrieve session details from Stripe
     const session = await stripe.checkout.sessions.retrieve(sessionId);
-    
+
     // Find the corresponding order
     const order = await Order.findOne({ stripeSessionId: sessionId })
       .populate('customer', 'firstName lastName email');
@@ -1006,13 +1107,13 @@ router.get("/failed/:sessionId?", async (req, res) => {
       const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
       await Cart.updateOne(
         { pendingCheckoutSessionId: sessionId },
-        { 
+        {
           $unset: { pendingCheckoutSessionId: 1 },
           updatedOn: new Date()
           // Note: We keep cart items intact so user can retry checkout
         }
       );
-      
+
       console.log(`✅ Cart preserved for retry - cleared pending checkout for failed session: ${sessionId}`);
     }
 
@@ -1036,10 +1137,10 @@ router.get("/failed/:sessionId?", async (req, res) => {
 
   } catch (error) {
     console.error("Failed route error:", error);
-    res.status(500).json({ 
-      success: false, 
+    res.status(500).json({
+      success: false,
       error: "Failed to process failure callback",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1050,14 +1151,14 @@ router.get("/cancel/:sessionId?", async (req, res) => {
   try {
     // Get session ID from either path parameter or query parameter
     const sessionId = req.params.sessionId || req.query.session_id;
-    
+
     if (!sessionId) {
-      return res.status(400).json({ 
-        success: false, 
-        error: "Session ID is required" 
+      return res.status(400).json({
+        success: false,
+        error: "Session ID is required"
       });
     }
-    
+
     const order = await Order.findOne({ stripeSessionId: sessionId });
 
     if (order) {
@@ -1072,7 +1173,7 @@ router.get("/cancel/:sessionId?", async (req, res) => {
       };
       order.updatedOn = new Date();
       await order.save();
-      
+
       // Clear pending checkout session from the cart so the user can retry or modify their cart
       try {
         const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
@@ -1100,10 +1201,10 @@ router.get("/cancel/:sessionId?", async (req, res) => {
 
   } catch (error) {
     console.error("Cancel route error:", error);
-    res.status(500).json({ 
-      success: false, 
+    res.status(500).json({
+      success: false,
       error: "Failed to process cancellation",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1112,7 +1213,7 @@ router.get("/cancel/:sessionId?", async (req, res) => {
 router.post("/retry/:orderId", async (req, res) => {
   try {
     const { orderId } = req.params;
-    
+
     const order = await Order.findOne({ orderId });
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
@@ -1137,9 +1238,9 @@ router.post("/retry/:orderId", async (req, res) => {
         quantity: 1,
       }],
       mode: "payment",
-      success_url: `${process.env.CLIENT_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${process.env.CLIENT_URL}/payment/cancel?session_id={CHECKOUT_SESSION_ID}`,
-      
+      success_url: `${PAYMENT_SUCCESS_URL}?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${PAYMENT_CANCEL_URL}?session_id={CHECKOUT_SESSION_ID}`,
+
       // Enable automatic receipt emails from Stripe for retry payments
       payment_intent_data: {
         receipt_email: order.customerData?.email || null,
@@ -1150,7 +1251,7 @@ router.post("/retry/:orderId", async (req, res) => {
           isRetry: 'true'
         }
       },
-      
+
       metadata: {
         orderId: order.orderId,
         isRetry: "true"
@@ -1173,9 +1274,9 @@ router.post("/retry/:orderId", async (req, res) => {
 
   } catch (error) {
     console.error("Retry payment error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Failed to create retry payment session",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1184,7 +1285,7 @@ router.post("/retry/:orderId", async (req, res) => {
 router.get("/order/:orderId", async (req, res) => {
   try {
     const { orderId } = req.params;
-    
+
     const order = await Order.findOne({ orderId })
       .populate('customer', 'firstName lastName email');
 
@@ -1226,9 +1327,9 @@ router.get("/order/:orderId", async (req, res) => {
 
   } catch (error) {
     console.error("Get order error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Failed to retrieve order details",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1237,7 +1338,7 @@ router.get("/order/:orderId", async (req, res) => {
 router.get("/payment-details/:orderId", authMiddleware.protect, async (req, res) => {
   try {
     const { orderId } = req.params;
-    
+
     const order = await Order.findOne({ orderId })
       .populate('customer', 'firstName lastName email')
       .select('orderId paymentDetails paymentStatus total status customerData refundDetails emailLog');
@@ -1252,7 +1353,7 @@ router.get("/payment-details/:orderId", authMiddleware.protect, async (req, res)
     // Also get the latest information from Stripe if we have payment intent ID
     let stripePaymentIntentData = null;
     let stripeSessionData = null;
-    
+
     if (order.paymentDetails?.stripePaymentIntentId) {
       try {
         stripePaymentIntentData = await stripe.paymentIntents.retrieve(
@@ -1263,7 +1364,7 @@ router.get("/payment-details/:orderId", authMiddleware.protect, async (req, res)
         console.error("Error retrieving payment intent from Stripe:", error);
       }
     }
-    
+
     if (order.paymentDetails?.stripeSessionId) {
       try {
         stripeSessionData = await stripe.checkout.sessions.retrieve(order.paymentDetails.stripeSessionId);
@@ -1285,9 +1386,9 @@ router.get("/payment-details/:orderId", authMiddleware.protect, async (req, res)
       },
       paymentDetails: order.paymentDetails,
       refundDetails: order.refundDetails,
-      emailLog: order.emailLog?.filter(log => 
-        log.stage?.includes('payment') || 
-        log.stage?.includes('refund') || 
+      emailLog: order.emailLog?.filter(log =>
+        log.stage?.includes('payment') ||
+        log.stage?.includes('refund') ||
         log.stage?.includes('confirmation')
       ),
       stripeData: {
@@ -1339,7 +1440,7 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
     let customer;
     console.log("Fetching customer data for order:", orderId);
     console.log("Customer email provided:", customerEmail);
-    
+
     if (customerEmail) {
       customer = await User.findOne({ email: customerEmail });
     } else {
@@ -1379,7 +1480,7 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
 
     // Add to progress tracking based on status
     const statusLower = newStatus.toLowerCase();
-    
+
     // Upload image to Azure if provided
     let azureImageUrl = null;
     if (req.file) {
@@ -1392,7 +1493,7 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
         // Continue without image rather than failing the whole request
       }
     }
-    
+
     if (statusLower.includes('manufacturing')) {
       order.progress.manufacturing = {
         date: new Date(),
@@ -1434,11 +1535,11 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
       total: order.total,
       trackingId: order.progress?.outForDelivery?.trackingId,
       trackingLink: order.progress?.outForDelivery?.trackingLink,
-      
+
       // Add order tracking URL for all status updates
       trackOrderUrl: `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/track-order/${order.orderId}`,
       orderStatusUrl: `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/track-order/${order.orderId}`,
-      
+
       // Additional order information
       orderStatus: newStatus,
       currentYear: new Date().getFullYear(),
@@ -1477,7 +1578,7 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
           await emailService.sendOrderConfirmedEmail(customer.email, emailData, uploadedImageUrls);
           break;
       }
-      
+
       emailSuccess = true;
       console.log(`Order ${stage} email sent successfully to:`, customer.email);
     } catch (emailErr) {
@@ -1525,9 +1626,9 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
 
   } catch (error) {
     console.error("Update order status error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Failed to update order status",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1535,12 +1636,12 @@ router.put("/update-order-status/:orderId", upload.single('statusImage'), async 
 // Test email sending endpoint (for development/testing)
 router.post("/test-order-email", upload.single('testImage'), async (req, res) => {
   try {
-    const { 
-      customerEmail, 
-      customerName, 
-      orderId, 
-      newStatus, 
-      statusMessage 
+    const {
+      customerEmail,
+      customerName,
+      orderId,
+      newStatus,
+      statusMessage
     } = req.body;
 
     if (!customerEmail) {
@@ -1604,9 +1705,9 @@ router.post("/test-order-email", upload.single('testImage'), async (req, res) =>
 
   } catch (error) {
     console.error("Test email error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Failed to send test email",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1616,7 +1717,7 @@ router.post("/test-order-email", upload.single('testImage'), async (req, res) =>
 router.post("/test-email-pdf", async (req, res) => {
   try {
     const { testEmail } = req.body;
-    
+
     if (!testEmail) {
       return res.status(400).json({ error: "testEmail is required" });
     }
@@ -1640,7 +1741,7 @@ router.post("/test-email-pdf", async (req, res) => {
         },
         {
           productDetails: {
-            title: 'Gold Necklace', 
+            title: 'Gold Necklace',
             description: 'Elegant gold chain necklace'
           },
           quantity: 1,
@@ -1664,16 +1765,16 @@ router.post("/test-email-pdf", async (req, res) => {
     // Test 1: PDF Generation and Upload to Azure
     try {
       const { generateInvoiceToAzure } = require('../utils/generateInvoiceFromHTML');
-      
+
       console.log("🧪 Testing Azure PDF generation and upload...");
-      
+
       const invoiceResult = await generateInvoiceToAzure(testOrder);
-      
+
       if (invoiceResult && invoiceResult.buffer && invoiceResult.url) {
         results.pdfGeneration = true;
         console.log("✅ PDF generation and Azure upload successful");
         console.log("Azure URL:", invoiceResult.url);
-        
+
         // Test 4: Send invoice email with Azure PDF
         try {
           await emailService.sendInvoiceEmailWithBuffer(
@@ -1702,13 +1803,13 @@ router.post("/test-email-pdf", async (req, res) => {
         'https://via.placeholder.com/300x200/FF6B6B/FFFFFF?text=Test+Image+1',
         'https://via.placeholder.com/300x200/4ECDC4/FFFFFF?text=Test+Image+2'
       ];
-      
+
       const { inlineImages, attachments, imageData } = await emailService.prepareImagesForEmail(testImageUrls);
-      
+
       if (imageData.length > 0 && imageData[0].cid && imageData[0].filename) {
         results.emailImages = true;
         console.log("✅ Email image preparation successful");
-        
+
         // Test 3: Send order email with images
         try {
           const emailData = {
@@ -1718,7 +1819,7 @@ router.post("/test-email-pdf", async (req, res) => {
             total: testOrder.total,
             formattedTotal: '$' + testOrder.total.toFixed(2)
           };
-          
+
           await emailService.sendOrderConfirmedEmail(
             testEmail,
             emailData,
@@ -1743,7 +1844,7 @@ router.post("/test-email-pdf", async (req, res) => {
         ...results,
         summary: {
           pdfGeneration: results.pdfGeneration ? "✅ Working" : "❌ Failed",
-          emailImages: results.emailImages ? "✅ Working" : "❌ Failed", 
+          emailImages: results.emailImages ? "✅ Working" : "❌ Failed",
           orderEmail: results.orderEmail ? "✅ Working" : "❌ Failed",
           invoiceEmail: results.invoiceEmail ? "✅ Working" : "❌ Failed"
         }
@@ -1756,9 +1857,9 @@ router.post("/test-email-pdf", async (req, res) => {
 
   } catch (error) {
     console.error("Test endpoint error:", error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: "Test failed",
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -1795,17 +1896,17 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
 
     // Get payment intent ID from order - with fallback for older orders
     let paymentIntentId = order.paymentDetails?.stripePaymentIntentId;
-    
+
     // If no payment intent ID stored, try to get it from Stripe session (fallback for older orders)
     if (!paymentIntentId && order.stripeSessionId) {
       try {
         console.log(`No payment intent ID found in order ${orderId}, attempting to retrieve from Stripe session ${order.stripeSessionId}`);
         const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId);
         paymentIntentId = session.payment_intent;
-        
+
         if (paymentIntentId) {
           console.log(`Retrieved payment intent ID from session: ${paymentIntentId}`);
-          
+
           // Update the order with the payment intent ID for future use
           if (!order.paymentDetails) {
             order.paymentDetails = {};
@@ -1813,14 +1914,14 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
           order.paymentDetails.stripePaymentIntentId = paymentIntentId;
           order.paymentDetails.lastUpdated = new Date();
           await order.save();
-          
+
           console.log(`Updated order ${orderId} with payment intent ID: ${paymentIntentId}`);
         }
       } catch (sessionError) {
         console.error(`Failed to retrieve session ${order.stripeSessionId}:`, sessionError);
       }
     }
-    
+
     if (!paymentIntentId) {
       return res.status(400).json({
         success: false,
@@ -1836,7 +1937,7 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
 
     // Use full refund amount (original payment amount)
     const refundAmount = order.paymentDetails?.amountPaid || order.total;
-    
+
     // Convert to cents for Stripe
     const refundAmountCents = Math.round(refundAmount * 100);
 
@@ -1855,12 +1956,12 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
     // Update order status
     order.paymentStatus = 'refunded';
     order.status = 'Cancelled';
-    
+
     // Add refund details to order
     if (!order.refundDetails) {
       order.refundDetails = [];
     }
-    
+
     order.refundDetails.push({
       refundId: refund.id,
       amount: refundAmount,
@@ -1901,7 +2002,7 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
 
         await emailService.sendRefundConfirmationEmail(order.customerData.email, emailData);
         customerEmailSuccess = true;
-        
+
         // Log successful customer email
         order.emailLog.push({
           stage: 'refund_confirmation_email',
@@ -1910,10 +2011,10 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
           message: 'Refund confirmation email sent successfully to customer'
         });
         await order.save();
-        
+
       } catch (emailError) {
         console.error('Failed to send refund confirmation email to customer:', emailError);
-        
+
         // Log failed customer email
         order.emailLog.push({
           stage: 'refund_confirmation_email',
@@ -1928,7 +2029,7 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
     // Send admin notification email
     try {
       const adminEmails = process.env.ADMIN_NOTIFICATION_EMAILS?.split(',') || ['admin@celorajewelry.com'];
-      
+
       const adminEmailData = {
         orderId: order.orderId,
         customerName: order.customerData?.name || 'Unknown Customer',
@@ -1943,7 +2044,7 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
       };
 
       await emailService.sendAdminRefundNotification(adminEmails, adminEmailData);
-      
+
       // Log successful admin notification
       order.emailLog.push({
         stage: 'admin_refund_notification',
@@ -1952,10 +2053,10 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
         message: `Admin notification sent to ${adminEmails.join(', ')}`
       });
       await order.save();
-      
+
     } catch (adminEmailError) {
       console.error('Failed to send admin refund notification:', adminEmailError);
-      
+
       // Log failed admin notification (non-critical)
       order.emailLog.push({
         stage: 'admin_refund_notification',
@@ -1986,7 +2087,7 @@ router.post("/refund/:orderId", authMiddleware.protect, checkPaymentAdminPermiss
 
   } catch (error) {
     console.error("Refund processing error:", error);
-    
+
     // Log failed refund attempt if order exists
     try {
       const order = await Order.findOne({ orderId: req.params.orderId });
@@ -2016,45 +2117,45 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
   try {
     const { orderId } = req.params;
     const { customerEmail } = req.body; // Optional override email
-    
+
     console.log(`Attempting to resend invoice for order: ${orderId}`);
-    
+
     // Find the order
     const order = await Order.findOne({ orderId })
       .populate('customer', 'firstName lastName email name');
-    
+
     if (!order) {
       return res.status(404).json({
         success: false,
         message: "Order not found"
       });
     }
-    
+
     // Determine recipient email
     const recipientEmail = customerEmail || order.customer?.email || order.customerData?.email;
-    
+
     if (!recipientEmail) {
       return res.status(400).json({
         success: false,
         message: "No customer email found for this order"
       });
     }
-    
+
     // Get customer name
-    const customerName = order.customer?.firstName 
+    const customerName = order.customer?.firstName
       ? `${order.customer.firstName} ${order.customer.lastName || ''}`.trim()
       : order.customer?.name || order.customerData?.name || 'Valued Customer';
-    
+
     let invoiceResult = null;
     let emailSent = false;
     let method = 'unknown';
-    
+
     try {
       // Method 1: Try to generate fresh invoice
       console.log("Attempting to generate fresh invoice PDF...");
-      
+
       const { generateInvoiceToAzure } = require('../utils/generateInvoiceFromHTML');
-      
+
       // Prepare order data for invoice generation
       const enhancedOrder = {
         ...order.toObject(),
@@ -2065,9 +2166,9 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
           phone: order.customerData?.phone || order.customer?.phone
         }
       };
-      
+
       invoiceResult = await generateInvoiceToAzure(enhancedOrder);
-      
+
       if (invoiceResult && invoiceResult.buffer) {
         await emailService.sendInvoiceEmailWithBuffer(
           recipientEmail,
@@ -2076,27 +2177,27 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
           invoiceResult.buffer,
           invoiceResult.filename
         );
-        
+
         emailSent = true;
         method = 'fresh_pdf_generated';
-        
+
         // Update order with new invoice URL if generated
         if (invoiceResult.url) {
           order.invoicePath = invoiceResult.url;
           await order.save();
         }
-        
+
         console.log("✅ Fresh invoice PDF generated and sent successfully");
       }
-      
+
     } catch (pdfError) {
       console.log("Fresh PDF generation failed, trying fallback methods...", pdfError.message);
-      
+
       try {
         // Method 2: Try to send existing invoice if URL exists
         if (order.invoicePath) {
           console.log("Trying to send notification with existing invoice URL...");
-          
+
           await emailService.sendEmail(
             recipientEmail,
             `Invoice for Order ${order.orderId}`,
@@ -2115,15 +2216,15 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
               currentYear: new Date().getFullYear()
             }
           );
-          
+
           emailSent = true;
           method = 'existing_invoice_notification';
           console.log("✅ Invoice notification sent with existing URL");
-          
+
         } else {
           // Method 3: Send simple invoice notification
           console.log("No existing invoice URL, sending simple notification...");
-          
+
           await emailService.sendEmail(
             recipientEmail,
             `Invoice Notification for Order ${order.orderId}`,
@@ -2141,18 +2242,18 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
               currentYear: new Date().getFullYear()
             }
           );
-          
+
           emailSent = true;
           method = 'notification_only';
           console.log("✅ Invoice notification sent without PDF");
         }
-        
+
       } catch (fallbackError) {
         console.error("All fallback methods failed:", fallbackError);
         throw fallbackError;
       }
     }
-    
+
     // Log the email attempt
     if (emailSent) {
       order.emailLog.push({
@@ -2165,7 +2266,7 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
       });
       await order.save();
     }
-    
+
     res.json({
       success: true,
       message: "Invoice resent successfully",
@@ -2179,10 +2280,10 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
         sentAt: new Date()
       }
     });
-    
+
   } catch (error) {
     console.error("Resend invoice error:", error);
-    
+
     // Log failed attempt if order exists
     try {
       const order = await Order.findOne({ orderId: req.params.orderId });
@@ -2199,7 +2300,7 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
     } catch (logError) {
       console.error("Failed to log resend invoice error:", logError);
     }
-    
+
     res.status(500).json({
       success: false,
       message: "Failed to resend invoice",
@@ -2212,7 +2313,7 @@ router.post("/resend-invoice/:orderId", authMiddleware.protect, checkPaymentAdmi
 router.post("/test-email-templates", async (req, res) => {
   try {
     const { testEmail, templateType = 'all' } = req.body;
-    
+
     if (!testEmail) {
       return res.status(400).json({ error: "testEmail is required" });
     }
@@ -2269,26 +2370,26 @@ router.post("/test-email-templates", async (req, res) => {
     };
 
     // Templates to test
-    const templatesToTest = templateType === 'all' ? 
-      Object.keys(testData) : 
+    const templatesToTest = templateType === 'all' ?
+      Object.keys(testData) :
       [templateType].filter(t => testData[t]);
 
     for (const template of templatesToTest) {
       try {
         console.log(`Testing template: ${template}`);
-        
+
         const subject = `Test Email - ${template} Template`;
-        
+
         if (template === 'refund-confirmation') {
           await emailService.sendRefundConfirmationEmail(testEmail, testData[template]);
         } else {
           await emailService.sendEmail(testEmail, subject, template, testData[template]);
         }
-        
+
         results.templates[template] = 'success';
         results.success++;
         console.log(`✅ ${template} template sent successfully`);
-        
+
       } catch (error) {
         results.templates[template] = 'failed';
         results.failed++;
@@ -2325,9 +2426,9 @@ router.post("/test-email-templates", async (req, res) => {
 router.post("/fix-missing-payment-intents", authMiddleware.protect, checkPaymentAdminPermission, async (req, res) => {
   try {
     const { limit = 50, dryRun = true } = req.body;
-    
+
     console.log(`Starting payment intent fix process (${dryRun ? 'DRY RUN' : 'LIVE'})`);
-    
+
     // Find orders with paid status but missing payment intent ID
     const ordersToFix = await Order.find({
       paymentStatus: 'paid',
@@ -2352,10 +2453,10 @@ router.post("/fix-missing-payment-intents", authMiddleware.protect, checkPayment
     for (const order of ordersToFix) {
       try {
         console.log(`Processing order ${order.orderId} with session ${order.stripeSessionId}`);
-        
+
         // Retrieve session from Stripe
         const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId);
-        
+
         if (session.payment_intent) {
           if (!dryRun) {
             // Actually update the order
@@ -2366,10 +2467,10 @@ router.post("/fix-missing-payment-intents", authMiddleware.protect, checkPayment
             order.paymentDetails.lastUpdated = new Date();
             order.paymentDetails.fixedAt = new Date();
             order.paymentDetails.fixedBy = req.authenticatedUser?.email || req.user?.email || 'admin';
-            
+
             await order.save();
           }
-          
+
           results.fixed++;
           results.fixedOrders.push({
             orderId: order.orderId,
@@ -2377,14 +2478,14 @@ router.post("/fix-missing-payment-intents", authMiddleware.protect, checkPayment
             paymentIntentId: session.payment_intent,
             action: dryRun ? 'would-fix' : 'fixed'
           });
-          
+
           console.log(`✅ ${dryRun ? 'Would fix' : 'Fixed'} order ${order.orderId} with payment intent ${session.payment_intent}`);
         } else {
           results.failed++;
           results.errors.push(`Order ${order.orderId}: Session has no payment intent`);
           console.log(`❌ Order ${order.orderId}: Session has no payment intent`);
         }
-        
+
       } catch (error) {
         results.failed++;
         results.errors.push(`Order ${order.orderId}: ${error.message}`);
@@ -2413,12 +2514,12 @@ router.post("/fix-missing-payment-intents", authMiddleware.protect, checkPayment
 router.post("/cleanup-abandoned-carts", async (req, res) => {
   try {
     const { maxAgeMinutes = 30 } = req.body; // Default 30 minutes
-    
+
     const cutoffTime = new Date(Date.now() - (maxAgeMinutes * 60 * 1000));
-    
+
     // Find carts with pending checkout sessions older than cutoff time
     const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.cart, 'carts');
-    
+
     const abandonedCarts = await Cart.find({
       pendingCheckoutSessionId: { $exists: true },
       updatedOn: { $lt: cutoffTime },
@@ -2432,12 +2533,12 @@ router.post("/cleanup-abandoned-carts", async (req, res) => {
       try {
         // Verify with Stripe that the session was not completed
         const session = await stripe.checkout.sessions.retrieve(cart.pendingCheckoutSessionId);
-        
+
         if (session.payment_status !== 'paid') {
           // Session was not paid, safe to clear
           await Cart.updateOne(
             { _id: cart._id },
-            { 
+            {
               $unset: { pendingCheckoutSessionId: 1 },
               updatedOn: new Date()
             }
@@ -2449,7 +2550,7 @@ router.post("/cleanup-abandoned-carts", async (req, res) => {
         // If Stripe session doesn't exist, it's definitely abandoned
         await Cart.updateOne(
           { _id: cart._id },
-          { 
+          {
             $unset: { pendingCheckoutSessionId: 1 },
             updatedOn: new Date()
           }
@@ -2484,13 +2585,13 @@ router.post("/cleanup-abandoned-carts", async (req, res) => {
 router.post('/test-invoice-generation', authMiddleware.protect, async (req, res) => {
   try {
     const { testOrder, recipientEmail } = req.body;
-    
+
     console.log('🧪 Testing invoice generation with attachment...');
-    
+
     // Generate PDF using the same method as the webhook
     const { generateInvoiceToAzure } = require('../utils/generateInvoiceFromHTML');
     const invoiceResult = await generateInvoiceToAzure(testOrder);
-    
+
     if (!invoiceResult || !invoiceResult.buffer) {
       return res.json({
         success: false,
@@ -2500,9 +2601,9 @@ router.post('/test-invoice-generation', authMiddleware.protect, async (req, res)
         attachmentIncluded: false
       });
     }
-    
+
     console.log(`📄 PDF generated successfully, buffer size: ${invoiceResult.buffer.length} bytes`);
-    
+
     // Test email sending with attachment
     const emailSent = await emailService.sendInvoiceEmailWithBuffer(
       recipientEmail,
@@ -2511,7 +2612,7 @@ router.post('/test-invoice-generation', authMiddleware.protect, async (req, res)
       invoiceResult.buffer,
       invoiceResult.filename
     );
-    
+
     res.json({
       success: true,
       message: 'Invoice generation and email test completed',
@@ -2521,7 +2622,7 @@ router.post('/test-invoice-generation', authMiddleware.protect, async (req, res)
       filename: invoiceResult.filename,
       azureUrl: invoiceResult.url
     });
-    
+
   } catch (error) {
     console.error('❌ Invoice generation test error:', error);
     res.status(500).json({
@@ -2538,13 +2639,13 @@ router.post('/test-invoice-generation', authMiddleware.protect, async (req, res)
 router.post('/test-email-attachment', authMiddleware.protect, async (req, res) => {
   try {
     const { recipientEmail } = req.body;
-    
+
     console.log('🧪 Testing email service attachment handling...');
-    
+
     // Create a simple test PDF buffer
     const testPdfContent = '%PDF-1.4\n1 0 obj\n<<\n/Type /Catalog\n/Pages 2 0 R\n>>\nendobj\n2 0 obj\n<<\n/Type /Pages\n/Kids [3 0 R]\n/Count 1\n>>\nendobj\n3 0 obj\n<<\n/Type /Page\n/Parent 2 0 R\n/MediaBox [0 0 612 792]\n/Contents 4 0 R\n>>\nendobj\n4 0 obj\n<<\n/Length 44\n>>\nstream\nBT\n/F1 12 Tf\n100 700 Td\n(Test PDF) Tj\nET\nendstream\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000189 00000 n \ntrailer\n<<\n/Size 5\n/Root 1 0 R\n>>\nstartxref\n285\n%%EOF';
     const testBuffer = Buffer.from(testPdfContent);
-    
+
     // Test the email sending function
     const result = await emailService.sendInvoiceEmailWithBuffer(
       recipientEmail,
@@ -2553,7 +2654,7 @@ router.post('/test-email-attachment', authMiddleware.protect, async (req, res) =
       testBuffer,
       'test-invoice.pdf'
     );
-    
+
     res.json({
       success: true,
       message: 'Email attachment test completed',
@@ -2562,7 +2663,7 @@ router.post('/test-email-attachment', authMiddleware.protect, async (req, res) =
       emailResult: !!result,
       testBufferSize: testBuffer.length
     });
-    
+
   } catch (error) {
     console.error('❌ Email attachment test error:', error);
     res.status(500).json({
