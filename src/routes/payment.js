@@ -264,7 +264,7 @@ router.post("/create-checkout-intent", async (req, res) => {
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
       currency: currency,
-      automatic_payment_methods: { enabled: true },
+      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
       metadata: {
         cartId: cart._id.toString(),
         userId: cart.userId ? cart.userId.toString() : (userId || 'guest'),
@@ -300,7 +300,7 @@ router.post("/create-payment-intent", async (req, res) => {
     const paymentIntent = await stripe.paymentIntents.create({
       amount,
       currency,
-      automatic_payment_methods: { enabled: true },
+      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
     });
 
     res.json({
