@@ -227,7 +227,7 @@ async function computeCartTotal(cart) {
 // Create a robust PaymentIntent for Checkout (Server-side calculation)
 router.post("/create-checkout-intent", async (req, res) => {
   try {
-    const { cartId, userId } = req.body; // or get userId from req.user
+    const { cartId, userId, currency = "usd" } = req.body; // or get userId from req.user
 
     // 1. Validate User/Cart
     let query = {};
@@ -255,7 +255,7 @@ router.post("/create-checkout-intent", async (req, res) => {
       return res.status(400).json({ error: "Order amount too low" });
     }
 
-    const currency = "usd"; // Or dynamic based on user settings
+    const stripeCurrency = currency.toLowerCase();
 
     // 3. Create or Update PaymentIntent
     // If cart has an existing intent that is incomplete, we could reuse it, 
@@ -263,7 +263,7 @@ router.post("/create-checkout-intent", async (req, res) => {
 
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
-      currency: currency,
+      currency: stripeCurrency,
       payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
       metadata: {
         cartId: cart._id.toString(),
@@ -276,7 +276,7 @@ router.post("/create-checkout-intent", async (req, res) => {
     res.json({
       clientSecret: paymentIntent.client_secret,
       amount: amountInCents / 100,
-      currency: currency,
+      currency: stripeCurrency,
       cartItemCount: cart.items.length
     });
 
@@ -290,16 +290,18 @@ router.post("/create-checkout-intent", async (req, res) => {
 // Create a PaymentIntent
 router.post("/create-payment-intent", async (req, res) => {
   try {
-    const { amount, currency } = req.body;
+    const { amount, currency = "usd" } = req.body;
 
-    if (!amount || !currency) {
-      return res.status(400).json({ error: "Amount and currency are required" });
+    if (!amount) {
+      return res.status(400).json({ error: "Amount is required" });
     }
+
+    const stripeCurrency = currency.toLowerCase();
 
     // Create the PaymentIntent
     const paymentIntent = await stripe.paymentIntents.create({
       amount,
-      currency,
+      currency: stripeCurrency,
       payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
     });
 

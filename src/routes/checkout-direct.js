@@ -206,7 +206,7 @@ router.post('/process-payment', async (req, res) => {
  */
 router.post('/create-payment-intent-from-cart', async (req, res) => {
   try {
-    const { sessionId, userId, currency = 'usd', shippingDetails } = req.body;
+    const { sessionId, userId, currency = 'usd', shippingDetails, billingAddress, shippingAddress } = req.body;
 
     if (!sessionId && !userId) {
       return res.status(400).json({
@@ -280,10 +280,11 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
 
           let updatedPI = existingPI;
           // If amount or currency changed, update the payment intent
-          if (existingPI.amount !== amountInCents || existingPI.currency !== currency.toLowerCase()) {
+          const stripeCurrency = currency.toLowerCase();
+          if (existingPI.amount !== amountInCents || existingPI.currency !== stripeCurrency) {
             updatedPI = await stripe.paymentIntents.update(existingPI.id, {
               amount: amountInCents,
-              currency: currency
+              currency: stripeCurrency
             });
             console.log(`🔄 Updated existing Payment Intent ${updatedPI.id} with new amount: ${amountInCents}`);
           }
@@ -360,6 +361,11 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
         name: customer?.name || customer?.firstName,
         phone: customer?.phone
       },
+      paymentDetails: {
+        currency: currency.toLowerCase()
+      },
+      billingAddress: billingAddress || null,
+      shippingAddress: shippingAddress || null,
       cartId: cart._id,
       createdBy: userId || null,
       updatedBy: userId || null,
@@ -371,7 +377,7 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
     // Create Payment Intent
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
-      currency: 'usd',
+      currency: currency.toLowerCase(),
       payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
       metadata: {
         orderId: order.orderId,
