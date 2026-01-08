@@ -230,19 +230,21 @@ router.post("/create-checkout-intent", async (req, res) => {
     const { cartId, userId, currency = "usd" } = req.body; // or get userId from req.user
 
     // 1. Validate User/Cart
-    let query = {};
+    let query = { isCheckedOut: { $ne: true } }; // Only find active carts
     if (cartId) query._id = cartId;
     else if (userId) query.userId = userId;
     else if (req.user) query.userId = req.user._id;
 
-    if (Object.keys(query).length === 0) {
+    if (Object.keys(query).length === 1) { // Only isCheckedOut filter, no user/cart ID
       return res.status(400).json({ error: "Cart ID or User ID required" });
     }
 
-    const cart = await Cart.findOne(query);
+    // Find the most recent active cart
+    const cart = await Cart.findOne(query).sort({ updatedOn: -1 });
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
     }
+
 
     if (!cart.items || cart.items.length === 0) {
       return res.status(400).json({ error: "Cart is empty" });
