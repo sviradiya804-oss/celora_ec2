@@ -265,6 +265,55 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Order amount invalid' });
     }
 
+    // ============================================================
+    // CHECK FOR EXISTING VALID PAYMENT INTENT (RESUME LOGIC)
+    // ============================================================
+    if (cart.pendingCheckoutSessionId) {
+      try {
+        const existingPI = await stripe.paymentIntents.retrieve(cart.pendingCheckoutSessionId);
+        const lastUpdated = cart.updatedOn || new Date();
+        const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+        // Check if intent is still valid (not cancelled/succeeded) and within the 10-min window
+        // Also check if the amount matches; if not, we'll try to update it
+        if (['requires_payment_method', 'requires_action', 'requires_confirmation'].includes(existingPI.status) && diffMinutes < 10) {
+
+          let updatedPI = existingPI;
+          // If amount or currency changed, update the payment intent
+          if (existingPI.amount !== amountInCents || existingPI.currency !== currency.toLowerCase()) {
+            updatedPI = await stripe.paymentIntents.update(existingPI.id, {
+              amount: amountInCents,
+              currency: currency
+            });
+            console.log(`🔄 Updated existing Payment Intent ${updatedPI.id} with new amount: ${amountInCents}`);
+          }
+
+          console.log(`♻️ Reusing existing Payment Intent ${updatedPI.id} for Order ${updatedPI.metadata.orderId}`);
+
+          const resumeUrl = `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/checkout?orderId=${updatedPI.metadata.orderId}&resume=true`;
+
+          return res.json({
+            success: true,
+            isResume: true,
+            clientSecret: updatedPI.client_secret,
+            paymentIntentId: updatedPI.id,
+            orderId: updatedPI.metadata.orderId,
+            resumeUrl: resumeUrl,
+            orderSummary: {
+              subtotal,
+              discount: discountAmount,
+              total: finalTotal,
+              itemCount: cart.items.length,
+              couponApplied: cart.coupon?.code || null
+            },
+            successUrl: PAYMENT_SUCCESS_URL
+          });
+        }
+      } catch (e) {
+        console.log("Could not retrieve or update existing PI, will create new one:", e.message);
+      }
+    }
+
     // Create order first
     const orderProducts = [];
     for (const itemData of itemsWithPrices) {
@@ -323,8 +372,7 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
       currency: 'usd',
-      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'], // Explicit types can help show Affirm in simulation if automatic defaults hide it
-      // automatic_payment_methods: { enabled: true }, // Commented out to use explicit types for testing
+      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
       metadata: {
         orderId: order.orderId,
         cartId: cart._id.toString(),
@@ -346,11 +394,14 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
 
     console.log(`✅ Created Payment Intent ${paymentIntent.id} for Order ${order.orderId}`);
 
+    const resumeUrl = `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/checkout?orderId=${order.orderId}&resume=true`;
+
     res.json({
       success: true,
       clientSecret: paymentIntent.client_secret,
       paymentIntentId: paymentIntent.id,
       orderId: order.orderId,
+      resumeUrl: resumeUrl,
       orderSummary: {
         subtotal,
         discount: discountAmount,
@@ -548,6 +599,69 @@ router.get('/payment-status/:paymentIntentId', async (req, res) => {
   } catch (err) {
     console.error('payment-status error:', err);
     res.status(500).json({ success: false, error: 'Failed to get payment status' });
+  }
+});
+
+/**
+ * Resume an existing checkout session
+ * GET /api/checkout-direct/resume
+ * 
+ * Logic:
+ * 1. Find cart for user/session
+ * 2. Check for pendingCheckoutSessionId
+ * 3. Retrieve PI and check status & time window
+ */
+router.get('/resume', async (req, res) => {
+  try {
+    const { sessionId, userId } = req.query;
+
+    if (!sessionId && !userId) {
+      return res.status(400).json({ success: false, error: 'sessionId or userId is required' });
+    }
+
+    const cartQuery = userId
+      ? { userId: new mongoose.Types.ObjectId(userId), isCheckedOut: { $ne: true } }
+      : { sessionId, isCheckedOut: { $ne: true } };
+
+    const cart = await Cart.findOne(cartQuery);
+
+    if (!cart || !cart.pendingCheckoutSessionId) {
+      return res.json({ success: false, error: 'No pending checkout session found', canResume: false });
+    }
+
+    const paymentIntent = await stripe.paymentIntents.retrieve(cart.pendingCheckoutSessionId);
+
+    // Check timing
+    const lastUpdated = cart.updatedOn || new Date();
+    const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+    const isPayable = ['requires_payment_method', 'requires_action', 'requires_confirmation'].includes(paymentIntent.status);
+    const inWindow = diffMinutes < 10; // 10 minute window
+
+    if (isPayable && inWindow) {
+      const resumeUrl = `${process.env.CLIENT_URL || 'https://celorajewelry.com'}/checkout?orderId=${paymentIntent.metadata.orderId}&resume=true`;
+
+      return res.json({
+        success: true,
+        canResume: true,
+        clientSecret: paymentIntent.client_secret,
+        paymentIntentId: paymentIntent.id,
+        orderId: paymentIntent.metadata.orderId,
+        resumeUrl: resumeUrl,
+        diffMinutes: Math.round(diffMinutes)
+      });
+    }
+
+    res.json({
+      success: false,
+      canResume: false,
+      reason: !inWindow ? 'Session window expired' : 'Payment intent status not resumable',
+      status: paymentIntent.status
+    });
+
+  } catch (err) {
+    console.error('resume-checkout error:', err);
+    res.status(500).json({ success: false, error: 'Internal server error' });
   }
 });
 
