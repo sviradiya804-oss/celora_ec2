@@ -671,5 +671,56 @@ router.get('/resume', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/checkout-direct/pending-checkouts
+ * 
+ * Returns all carts with pending checkout sessions for admin monitoring.
+ * Shows remaining time in the 10-minute window.
+ */
+router.get('/pending-checkouts', async (req, res) => {
+  try {
+    const pendingCarts = await Cart.find({
+      pendingCheckoutSessionId: { $exists: true, $ne: null },
+      isCheckedOut: { $ne: true }
+    }).select('cartId sessionId userId pendingCheckoutSessionId updatedOn items').lean();
+
+    let activeCount = 0;
+    let expiredCount = 0;
+
+    const carts = pendingCarts.map(cart => {
+      const updatedOn = new Date(cart.updatedOn || Date.now());
+      const diffMins = (Date.now() - updatedOn.getTime()) / 60000;
+      const remainingMins = Math.max(0, 10 - diffMins);
+      const isActive = remainingMins > 0;
+
+      if (isActive) activeCount++;
+      else expiredCount++;
+
+      return {
+        cartId: cart.cartId || cart._id.toString(),
+        sessionId: cart.pendingCheckoutSessionId,
+        items: cart.items?.length || 0,
+        age: diffMins < 60 ? `${diffMins.toFixed(1)} mins` : `${(diffMins / 60).toFixed(1)} hrs`,
+        remaining: isActive ? `${remainingMins.toFixed(1)} mins` : '0 mins',
+        isActive,
+        updatedOn: updatedOn.toISOString()
+      };
+    });
+
+    res.json({
+      success: true,
+      stats: {
+        total: pendingCarts.length,
+        active: activeCount,
+        expired: expiredCount
+      },
+      carts
+    });
+  } catch (err) {
+    console.error('pending-checkouts error:', err);
+    res.status(500).json({ success: false, error: 'Failed to fetch pending checkouts' });
+  }
+});
+
 module.exports = router;
 

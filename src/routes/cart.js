@@ -332,12 +332,25 @@ router.post("/add", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({
-        error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
-        pendingCheckout: true,
-        checkoutSessionId: cart.pendingCheckoutSessionId
-      });
+      // Check if the session is still within the 10-minute window
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+      if (diffMinutes < 10) {
+        // Session is still active, block modifications
+        return res.status(400).json({
+          error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
+          pendingCheckout: true,
+          checkoutSessionId: cart.pendingCheckoutSessionId,
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      } else {
+        // Session expired, clear it and allow modifications
+        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId} (${diffMinutes.toFixed(1)} mins old)`);
+        cart.pendingCheckoutSessionId = undefined;
+      }
     }
+
 
     // Check if item already exists in cart - merge duplicate items
     const existingItem = cart.items.find(item => item.productId.toString() === productId);
@@ -451,12 +464,22 @@ router.put("/update", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({
-        error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
-        pendingCheckout: true,
-        checkoutSessionId: cart.pendingCheckoutSessionId
-      });
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+      if (diffMinutes < 10) {
+        return res.status(400).json({
+          error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
+          pendingCheckout: true,
+          checkoutSessionId: cart.pendingCheckoutSessionId,
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      } else {
+        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId}`);
+        cart.pendingCheckoutSessionId = undefined;
+      }
     }
+
 
     const item = cart.items.find(item => item.productId.toString() === productId);
     if (!item) return res.status(404).json({ error: "Item not found in cart" });
@@ -811,12 +834,22 @@ router.post("/apply-coupon", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({
-        error: "Cart is currently in checkout. Please complete or cancel your current checkout before applying coupons.",
-        pendingCheckout: true,
-        checkoutSessionId: cart.pendingCheckoutSessionId
-      });
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+      if (diffMinutes < 10) {
+        return res.status(400).json({
+          error: "Cart is currently in checkout. Please complete or cancel your current checkout before applying coupons.",
+          pendingCheckout: true,
+          checkoutSessionId: cart.pendingCheckoutSessionId,
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      } else {
+        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId}`);
+        cart.pendingCheckoutSessionId = undefined;
+      }
     }
+
 
     // Calculate cart total and determine eligible items
     let cartTotal = 0;
@@ -2855,13 +2888,23 @@ router.delete("/clear", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({
-        success: false,
-        message: "Cart is currently in checkout. Please complete or cancel your current checkout before clearing cart.",
-        pendingCheckout: true,
-        checkoutSessionId: cart.pendingCheckoutSessionId
-      });
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+      if (diffMinutes < 10) {
+        return res.status(400).json({
+          success: false,
+          message: "Cart is currently in checkout. Please complete or cancel your current checkout before clearing cart.",
+          pendingCheckout: true,
+          checkoutSessionId: cart.pendingCheckoutSessionId,
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      } else {
+        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId}`);
+        cart.pendingCheckoutSessionId = undefined;
+      }
     }
+
 
     // Clear all items from cart
     cart.items = [];
@@ -2930,13 +2973,23 @@ router.delete("/remove", async (req, res) => {
 
     // Check if cart has a pending checkout session
     if (cart.pendingCheckoutSessionId) {
-      return res.status(400).json({
-        success: false,
-        message: "Cart is currently in checkout. Please complete or cancel your current checkout before removing items.",
-        pendingCheckout: true,
-        checkoutSessionId: cart.pendingCheckoutSessionId
-      });
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+
+      if (diffMinutes < 10) {
+        return res.status(400).json({
+          success: false,
+          message: "Cart is currently in checkout. Please complete or cancel your current checkout before removing items.",
+          pendingCheckout: true,
+          checkoutSessionId: cart.pendingCheckoutSessionId,
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      } else {
+        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId}`);
+        cart.pendingCheckoutSessionId = undefined;
+      }
     }
+
 
     // Find the item to remove
     const itemIndex = cart.items.findIndex(item => {
