@@ -128,7 +128,7 @@ const GUEST_PUBLIC_RESOURCES = [
   'promotionalstripe', 'pricemanagement', 'socialpost', 'packaging', 'carat-size', 'promotional-stripe', 'intro-popup', 'top-header-intro', 'full-discount', 'coupons', 'retailer', 'addbanners', 'inquiry', 'faqs', 'subcategory', 'category', 'jeweleries', 'addjewelry', 'shape', 'diamonds', 'helddiamonds',
   'dashboard', 'ordermanagement', 'shape', 'diamonds', 'helddiamonds', 'pricemanagement', 'jewelrystyle',
   'weddingbandssubtypelist', 'engagementsubtypelist',
-  'productCategory', 'productcategory', 'earringssubtypelist', 'braceletsubtypelist', 'highlight-engagement-products', 'highlight-earrings-products', 'highlight-pendant-products', 'highlight-bracelet-products', 'highlight-weddingbands-products', 'metalprice',
+  'productCategory', 'productcategory', 'earringssubtypelist', 'braceletsubtypelist', 'pendentsubtypelist', 'highlight-engagement-products', 'highlight-earrings-products', 'highlight-pendant-products', 'highlight-bracelet-products', 'highlight-weddingbands-products', 'metalprice',
   'addjewelry', 'jeweleries', 'highlightproducts', 'vendors', 'kyc', 'category', 'subcategory', 'faqs',
   'inquiry', 'addbanners', 'retailer', 'coupons', 'full-discount', 'top-header-intro', 'intro-popup',
   'promotional-stripe', 'carat-size', 'subscribers', 'user-list', 'packaging', 'socialpost',
