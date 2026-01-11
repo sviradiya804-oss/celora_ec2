@@ -797,6 +797,7 @@ const schemas = {
   jewelry: {
     jewelryId: { type: String, unique: true, required: true },
     title: { type: String, required: true },
+    jewelryName: { type: String, required: true },
     description: { type: String },
     slug: { type: String, unique: true },
 
