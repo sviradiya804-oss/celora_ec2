@@ -950,9 +950,18 @@ exports.update = async (req, res, next) => {
       session.startTransaction();
 
       try {
-        const allDocuments = await Model.find({}, { _id: 1, sequence: 1 })
+        // Build query to scope by category for jewelry
+        let findQuery = { isDeleted: false };
+        if (indexName === 'jewelry' && existingDocument.jewelryType) {
+          findQuery.jewelryType = existingDocument.jewelryType;
+          console.log(`[Reorder] Scoping to jewelryType: ${existingDocument.jewelryType}`);
+        }
+
+        const allDocuments = await Model.find(findQuery, { _id: 1, sequence: 1 })
           .sort({ sequence: 1 })
           .session(session);
+
+        console.log(`[Reorder] Found ${allDocuments.length} documents in scope`);
 
         // Find current document index in the sorted array
         const currentIndex = allDocuments.findIndex(
@@ -969,6 +978,8 @@ exports.update = async (req, res, next) => {
           session.endSession();
           delete data.newIndex; // Remove from data to prevent field update
         } else {
+          console.log(`[Reorder] Moving from index ${currentIndex} to ${newIndex}`);
+
           // STEP 1: Set all sequences to negative values to avoid unique constraint conflicts
           const tempUpdatePromises = allDocuments.map((doc, index) => {
             return Model.updateOne(
@@ -996,7 +1007,9 @@ exports.update = async (req, res, next) => {
           await session.commitTransaction();
           session.endSession();
 
-          // Remove newIndex from data and update sequance
+          console.log(`[Reorder] Successfully reordered ${allDocuments.length} items`);
+
+          // Remove newIndex from data and update sequence
           delete data.newIndex;
           data.sequence = newIndex + 1;
         }
