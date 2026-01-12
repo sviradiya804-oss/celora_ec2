@@ -946,20 +946,28 @@ exports.update = async (req, res, next) => {
 
     if (Model.schema.paths['sequence'] && data.newIndex !== undefined) {
       const newIndex = parseInt(data.newIndex);
-      const session = await mongoose.startSession();
-      session.startTransaction();
+      // Removed transaction to support standalone MongoDB instances
+      // const session = await mongoose.startSession();
+      // session.startTransaction();
 
       try {
         // Build query to scope by category for jewelry
-        let findQuery = { isDeleted: false };
-        if (indexName === 'jewelry' && existingDocument.jewelryType) {
+        // Treat checking isDeleted as false OR missing (for legacy data)
+        let findQuery = { $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }] };
+        if (indexName === 'jewelry') {
+          if (!existingDocument.jewelryType) {
+            return next(new ApiError(400, 'Jewelry item must have a "jewelryType" to function in a sequence. Update the item with a jewelryType first.'));
+          }
           findQuery.jewelryType = existingDocument.jewelryType;
-          console.log(`[Reorder] Scoping to jewelryType: ${existingDocument.jewelryType}`);
+          console.log(`[Reorder] Scoping to jewelryType: "${existingDocument.jewelryType}"`);
+        } else if (existingDocument.jewelryType) {
+          // Fallback for other schemas if they happen to have jewelryType (unlikely but safe)
+          findQuery.jewelryType = existingDocument.jewelryType;
         }
 
         const allDocuments = await Model.find(findQuery, { _id: 1, sequence: 1 })
-          .sort({ sequence: 1 })
-          .session(session);
+          .sort({ sequence: 1 });
+        // .session(session);
 
         console.log(`[Reorder] Found ${allDocuments.length} documents in scope`);
 
@@ -969,13 +977,12 @@ exports.update = async (req, res, next) => {
         );
 
         if (currentIndex === -1) {
-          throw new Error('Document not found in sequence');
-        }
-
-        // If index hasn't changed, skip reordering
-        if (currentIndex === newIndex) {
-          await session.commitTransaction();
-          session.endSession();
+          console.warn(`[Reorder] Document ${existingDocument._id} not found in sequence (possibly isDeleted=true). Skipping reorder.`);
+          delete data.newIndex;
+        } else if (currentIndex === newIndex) {
+          // If index hasn't changed, skip reordering
+          // await session.commitTransaction();
+          // session.endSession();
           delete data.newIndex; // Remove from data to prevent field update
         } else {
           console.log(`[Reorder] Moving from index ${currentIndex} to ${newIndex}`);
@@ -984,8 +991,8 @@ exports.update = async (req, res, next) => {
           const tempUpdatePromises = allDocuments.map((doc, index) => {
             return Model.updateOne(
               { _id: doc._id },
-              { $set: { sequence: -(index + 1) } },
-              { session }
+              { $set: { sequence: -(index + 1) } }
+              // { session }
             );
           });
           await Promise.all(tempUpdatePromises);
@@ -998,14 +1005,14 @@ exports.update = async (req, res, next) => {
           const finalUpdatePromises = allDocuments.map((doc, index) => {
             return Model.updateOne(
               { _id: doc._id },
-              { $set: { sequence: index + 1 } },
-              { session }
+              { $set: { sequence: index + 1 } }
+              // { session }
             );
           });
           await Promise.all(finalUpdatePromises);
 
-          await session.commitTransaction();
-          session.endSession();
+          // await session.commitTransaction();
+          // session.endSession();
 
           console.log(`[Reorder] Successfully reordered ${allDocuments.length} items`);
 
@@ -1014,8 +1021,8 @@ exports.update = async (req, res, next) => {
           data.sequence = newIndex + 1;
         }
       } catch (e) {
-        await session.abortTransaction();
-        session.endSession();
+        // await session.abortTransaction();
+        // session.endSession();
         return next(new ApiError(500, 'Sequence reordering failed: ' + e.message));
       }
     }
@@ -1693,17 +1700,18 @@ exports.remove = async (req, res, next) => {
       mongoose.models[`${indexName}Model`] ||
       mongoose.model(`${indexName}Model`, Schema[indexName], `${indexName}s`);
 
-    const session = await mongoose.startSession();
-    session.startTransaction();
+    // const session = await mongoose.startSession();
+    // session.startTransaction();
 
     try {
       const document = await Model.findOne({
         $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-      }).session(session);
+      });
+      // .session(session);
 
       if (!document) {
-        await session.abortTransaction();
-        session.endSession();
+        // await session.abortTransaction();
+        // session.endSession();
         return next(new ApiError(404, 'Document not found.', { id }));
       }
 
@@ -1733,7 +1741,8 @@ exports.remove = async (req, res, next) => {
       // Delete the document
       await Model.deleteOne({
         $or: [{ [`${indexName}Id`]: id }, { referenceId: id }]
-      }).session(session);
+      });
+      // .session(session);
 
       if (req.user) {
         try {
@@ -1755,21 +1764,21 @@ exports.remove = async (req, res, next) => {
       if (Model.schema.paths['sequence'] && deletedSequence !== undefined) {
         await Model.updateMany(
           { sequence: { $gt: deletedSequence } },
-          { $inc: { sequence: -1 } },
-          { session }
+          { $inc: { sequence: -1 } }
+          // { session }
         );
       }
 
-      await session.commitTransaction();
-      session.endSession();
+      // await session.commitTransaction();
+      // session.endSession();
 
       res.status(200).json({
         message: 'Document and associated media deleted successfully.',
         id
       });
     } catch (err) {
-      await session.abortTransaction();
-      session.endSession();
+      // await session.abortTransaction();
+      // session.endSession();
       return next(new ApiError(err.statusCode || 500, err.message));
     }
   } catch (err) {
