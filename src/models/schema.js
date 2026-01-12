@@ -798,6 +798,7 @@ const schemas = {
     jewelryId: { type: String, unique: true, required: true },
     sequence: { type: Number },
     title: { type: String, required: true },
+    jewelryName: { type: String, required: true },
     description: { type: String },
     slug: { type: String, unique: true },
 
@@ -805,7 +806,7 @@ const schemas = {
     category: { value: { type: String } },
     subCategory: { type: mongoose.Schema.Types.ObjectId, value: { type: String } },
     // collection: { type: mongoose.Schema.Types.ObjectId, ref: 'Collection' },
-    jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Ring', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
+    jewelryType: { type: String, enum: ['Engagement Ring', 'Wedding Bands', 'Necklace', 'Earrings', 'Bracelet', 'Pendant', 'Other'] },
     length: { type: Number },
     caratWeight: { type: Number },
     sale: {
