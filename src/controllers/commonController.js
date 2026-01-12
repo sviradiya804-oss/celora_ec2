@@ -383,7 +383,14 @@ exports.insert = async (req, res, next) => {
 
       // Sequence logic
       if (hasSequence && data.sequence === undefined) {
-        const lastDoc = await Model.findOne().sort({ sequence: -1 }).limit(1);
+        let sequenceQuery = {};
+
+        // Scope sequence by jewelryType for jewelry items
+        if (indexName === 'jewelry' && data.jewelryType) {
+          sequenceQuery.jewelryType = data.jewelryType;
+        }
+
+        const lastDoc = await Model.findOne(sequenceQuery).sort({ sequence: -1 }).limit(1);
         data.sequence = lastDoc?.sequence ? lastDoc.sequence + 1 : 1;
       }
 
@@ -1026,16 +1033,16 @@ exports.update = async (req, res, next) => {
     // Handle file uploads and existing URLs for jewelry images
     if (indexName === 'jewelry' && currentSchemaImageFields) {
       console.log('[DEBUG] Processing jewelry image data');
-      
+
       // Step 1: Collect all existing URLs from form data (sent as string values)
       const existingUrlsByField = {};
-      
+
       // Check bracket notation keys (images[marquise][0], images[marquise][1], etc.)
       for (const key of Object.keys(data)) {
         if (key.startsWith('images[') || key.startsWith('images.')) {
           const normalizedField = bracketToDotNotation(key);
           const value = data[key];
-          
+
           // Only collect if it's a string URL (not an object)
           if (typeof value === 'string' && value.startsWith('http')) {
             if (!existingUrlsByField[normalizedField]) {
@@ -1078,11 +1085,11 @@ exports.update = async (req, res, next) => {
       const filesByField = {};
       if (req.files && req.files.length > 0) {
         console.log('[DEBUG] Received files:', req.files.map(f => f.fieldname));
-        
+
         for (const file of req.files) {
           const normalizedField = bracketToDotNotation(file.fieldname);
           console.log(`[DEBUG] File fieldname: ${file.fieldname} -> normalized: ${normalizedField}`);
-          
+
           if (!filesByField[normalizedField]) {
             filesByField[normalizedField] = [];
           }
@@ -1150,7 +1157,7 @@ exports.update = async (req, res, next) => {
 
       // Step 5: Merge uploaded files into data.images with proper nesting
       if (!data.images) data.images = {};
-      
+
       for (const [fieldPath, urls] of Object.entries(uploadedFileMap)) {
         const parts = fieldPath.split('.');
         if (parts.length === 2 && parts[0] === 'images') {

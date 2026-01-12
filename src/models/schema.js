@@ -796,6 +796,7 @@ const schemas = {
   //-- Add Jewelry --//
   jewelry: {
     jewelryId: { type: String, unique: true, required: true },
+    sequence: { type: Number },
     title: { type: String, required: true },
     description: { type: String },
     slug: { type: String, unique: true },
