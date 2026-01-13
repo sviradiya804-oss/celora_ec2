@@ -1448,15 +1448,17 @@ exports.find = async (req, res, next) => {
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
+
     // Sorting logic
     let effectiveSortField = '_id';
     let sortDirection = sortOrder === 'asc' ? 1 : -1;
 
     if (priceSort === 'lowToHigh') {
-      effectiveSortField = 'price';
+      // Sort by the natural diamond price by default
+      effectiveSortField = 'pricing.metalPricing.grandTotal.natural';
       sortDirection = 1;
     } else if (priceSort === 'highToLow') {
-      effectiveSortField = 'price';
+      effectiveSortField = 'pricing.metalPricing.grandTotal.natural';
       sortDirection = -1;
     } else if (sortBy && allowedFields.includes(sortBy)) {
       effectiveSortField = sortBy;
@@ -1465,6 +1467,7 @@ exports.find = async (req, res, next) => {
     }
 
     const sortOptions = { [effectiveSortField]: sortDirection };
+
 
     // -------------------------
     // Build Filter Query
