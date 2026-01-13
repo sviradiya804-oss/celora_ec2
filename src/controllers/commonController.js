@@ -1471,38 +1471,65 @@ exports.find = async (req, res, next) => {
     // -------------------------
     const filterQuery = {};
 
-    for (const [field, value] of Object.entries(restFilters)) {
-      if (!allowedFields.includes(field)) continue;
-      if (value === undefined || value === null || value === '') continue;
 
-      const fieldType = Model.schema.paths[field]?.instance;
+    // Helper to process filters recursively
+    const processNestedFilter = (prefix, val, targetQuery) => {
+      const pathType = Model.schema.path(prefix);
 
+      // 1. Handle Special Value Objects (Range, Array-$in) that apply to the current path
       // Range { from, to }
-      if (typeof value === 'object' && !Array.isArray(value) && (value.from || value.to)) {
-        filterQuery[field] = {};
-        if (value.from) {
-          filterQuery[field].$gte =
-            fieldType === 'Date' ? new Date(value.from) : Number(value.from) || value.from;
+      if (typeof val === 'object' && val !== null && !Array.isArray(val) && (val.from || val.to)) {
+        if (pathType) {
+          const fieldType = pathType.instance;
+          targetQuery[prefix] = {};
+          if (val.from) {
+            targetQuery[prefix].$gte = fieldType === 'Date' ? new Date(val.from) : Number(val.from) || val.from;
+          }
+          if (val.to) {
+            targetQuery[prefix].$lte = fieldType === 'Date' ? new Date(val.to) : Number(val.to) || val.to;
+          }
+          if (Object.keys(targetQuery[prefix]).length === 0) delete targetQuery[prefix];
         }
-        if (value.to) {
-          filterQuery[field].$lte =
-            fieldType === 'Date' ? new Date(value.to) : Number(value.to) || value.to;
-        }
-        if (Object.keys(filterQuery[field]).length === 0) delete filterQuery[field];
+        return;
       }
+
       // Array values (IN)
-      else if (Array.isArray(value)) {
-        filterQuery[field] = { $in: value };
+      if (Array.isArray(val)) {
+        if (pathType) {
+          targetQuery[prefix] = { $in: val };
+        }
+        return;
       }
-      // Wildcard for string
-      else if (fieldType === 'String' && typeof value === 'string' && value.includes('*')) {
-        filterQuery[field] = { $regex: value.replace(/\*/g, '.*'), $options: 'i' };
+
+      // 2. If it's a generic Object, it's likely a nested query (e.g. availableMetals[metalType])
+      // We must recurse to find valid leaf paths.
+      if (typeof val === 'object' && val !== null) {
+        for (const [subKey, subVal] of Object.entries(val)) {
+          const newPrefix = prefix ? `${prefix}.${subKey}` : subKey;
+          processNestedFilter(newPrefix, subVal, targetQuery);
+        }
+        return;
       }
-      // Exact match
-      else {
-        filterQuery[field] = value;
+
+      // 3. Handle Primitives (Exact Match or Wildcard)
+      if (pathType) {
+        const fieldType = pathType.instance;
+        // Handle string wildcards
+        if (fieldType === 'String' && typeof val === 'string' && val.includes('*')) {
+          targetQuery[prefix] = { $regex: val.replace(/\*/g, '.*'), $options: 'i' };
+        } else {
+          // Exact match
+          targetQuery[prefix] = val;
+        }
       }
+    };
+
+    // Apply filters
+    for (const [field, value] of Object.entries(restFilters)) {
+      if (value === undefined || value === null || value === '') continue;
+      processNestedFilter(field, value, filterQuery);
     }
+
 
     // Handle soft delete filter - only if isDeleted field exists in schema
     if (allowedFields.includes('isDeleted')) {
