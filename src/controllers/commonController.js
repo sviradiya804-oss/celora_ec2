@@ -1523,7 +1523,16 @@ exports.find = async (req, res, next) => {
 
     // Helper to process filters recursively
     const processNestedFilter = (prefix, val, targetQuery) => {
-      const pathType = Model.schema.path(prefix);
+      let pathType = Model.schema.path(prefix);
+
+      // FORCE-ALLOW paths that are known to exist but might fail schema check
+      // (e.g., due to Mixed types or ObjectId+subfield definitions)
+      const isForcedPath = ['subCategory.value', 'category.value'].includes(prefix);
+
+      // If forced, we mock a String type so the filter logic proceeds
+      if (!pathType && isForcedPath) {
+        pathType = { instance: 'String' };
+      }
 
       // 1. Handle Special Value Objects (Range, Array-$in) that apply to the current path
       // Range { from, to }
