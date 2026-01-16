@@ -1449,14 +1449,26 @@ exports.find = async (req, res, next) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     // Sorting logic
+    // Sorting logic
+    let priceField = 'price';
+    if (indexName === 'jewelry') {
+      const dType = (query.diamondType || '').toLowerCase();
+      if (dType === 'lab') {
+        priceField = 'pricing.metalPricing.grandTotal.lab';
+      } else {
+        // Default to natural price
+        priceField = 'pricing.metalPricing.grandTotal.natural';
+      }
+    }
+
     let effectiveSortField = '_id';
     let sortDirection = sortOrder === 'asc' ? 1 : -1;
 
     if (priceSort === 'lowToHigh') {
-      effectiveSortField = 'price';
+      effectiveSortField = priceField;
       sortDirection = 1;
     } else if (priceSort === 'highToLow') {
-      effectiveSortField = 'price';
+      effectiveSortField = priceField;
       sortDirection = -1;
     } else if (sortBy && allowedFields.includes(sortBy)) {
       effectiveSortField = sortBy;
@@ -1470,6 +1482,41 @@ exports.find = async (req, res, next) => {
     // Build Filter Query
     // -------------------------
     const filterQuery = {};
+
+    // Automatic Name-to-ID Resolution for Jewelry SubTypes
+    if (indexName === 'jewelry' && restFilters.subType && restFilters.subTypeModel) {
+      const modelName = restFilters.subTypeModel;
+      const subTypeVal = restFilters.subType;
+      // Use the same convention as the main model: name + Model, collection + s
+      const SubModel = mongoose.models[`${modelName}Model`] ||
+        (Schema[modelName] ? mongoose.model(`${modelName}Model`, Schema[modelName], `${modelName}s`) : null);
+
+      if (SubModel) {
+        if (Array.isArray(subTypeVal)) {
+          const resolvedIds = [];
+          for (const val of subTypeVal) {
+            if (mongoose.Types.ObjectId.isValid(val)) {
+              resolvedIds.push(val);
+            } else {
+              const subDoc = await SubModel.findOne({ $or: [{ name: val }, { subName: val }], isDeleted: false }).select('_id');
+              if (subDoc) resolvedIds.push(subDoc._id.toString());
+            }
+          }
+          if (resolvedIds.length > 0) {
+            restFilters.subType = resolvedIds;
+          } else {
+            delete restFilters.subType; // Don't let invalid strings pass to query
+          }
+        } else if (!mongoose.Types.ObjectId.isValid(subTypeVal)) {
+          const subDoc = await SubModel.findOne({ $or: [{ name: subTypeVal }, { subName: subTypeVal }], isDeleted: false }).select('_id');
+          if (subDoc) {
+            restFilters.subType = subDoc._id.toString();
+          } else {
+            delete restFilters.subType; // Don't let invalid strings pass to query
+          }
+        }
+      }
+    }
 
 
     // Helper to process filters recursively
@@ -1496,7 +1543,16 @@ exports.find = async (req, res, next) => {
       // Array values (IN)
       if (Array.isArray(val)) {
         if (pathType) {
-          targetQuery[prefix] = { $in: val };
+          const fieldType = pathType.instance;
+          targetQuery[prefix] = {
+            $in: val.map(v => {
+              if (fieldType === 'ObjectId' && mongoose.Types.ObjectId.isValid(v)) {
+                return new mongoose.Types.ObjectId(v);
+              }
+              if (fieldType === 'Number') return Number(v) || v;
+              return v;
+            })
+          };
         }
         return;
       }
@@ -1517,6 +1573,10 @@ exports.find = async (req, res, next) => {
         // Handle string wildcards
         if (fieldType === 'String' && typeof val === 'string' && val.includes('*')) {
           targetQuery[prefix] = { $regex: val.replace(/\*/g, '.*'), $options: 'i' };
+        } else if (fieldType === 'ObjectId' && mongoose.Types.ObjectId.isValid(val)) {
+          targetQuery[prefix] = new mongoose.Types.ObjectId(val);
+        } else if (fieldType === 'Number' && !isNaN(Number(val))) {
+          targetQuery[prefix] = Number(val);
         } else {
           // Exact match
           targetQuery[prefix] = val;
@@ -1527,7 +1587,46 @@ exports.find = async (req, res, next) => {
     // Apply filters
     for (const [field, value] of Object.entries(restFilters)) {
       if (value === undefined || value === null || value === '') continue;
-      processNestedFilter(field, value, filterQuery);
+
+      let actualField = field;
+      // Alias mapping for jewelry
+      if (indexName === 'jewelry') {
+        const mapping = {
+          'shape': 'stoneRateData.shape',
+          'metal': 'availableMetals.metalType',
+          'metalType': 'availableMetals.metalType',
+          'category': 'category.value',
+          'subCategory': 'subCategory.value',
+          'occasion': 'occasionNames',
+          'occassion': 'occasionNames',
+          'relation': 'relationshipNames',
+          'relationship': 'relationshipNames',
+          'price': priceField, // Now dynamically points to natural or lab
+          'metalColor': 'availableMetals.metalType',
+          'style': 'subCategory.value',
+          'id': 'jewelryId',
+          'name': 'jewelryName',
+          'carat': 'caratWeight',
+          'width': 'averageWidth',
+          'stock': 'stockQuantity',
+          'onSale': 'sale.saleActive',
+          'subType': 'subType', // Support direct ID filtering
+          'subTypeModel': 'subTypeModel' // Support model type filtering
+        };
+        if (mapping[field]) actualField = mapping[field];
+      }
+
+      // Alias mapping for diamonds
+      if (indexName === 'diamond' || indexName === 'helddiamond') {
+        const mapping = {
+          'color': 'col',
+          'clarity': 'clar',
+          'carat': 'carats'
+        };
+        if (mapping[field]) actualField = mapping[field];
+      }
+
+      processNestedFilter(actualField, value, filterQuery);
     }
 
 
@@ -1606,10 +1705,10 @@ exports.find = async (req, res, next) => {
     }
 
     // Legacy price filtering
-    if ((minPrice || maxPrice) && !filterQuery.price) {
-      filterQuery.price = {};
-      if (minPrice) filterQuery.price.$gte = Number(minPrice);
-      if (maxPrice) filterQuery.price.$lte = Number(maxPrice);
+    if ((minPrice || maxPrice) && !filterQuery[priceField]) {
+      filterQuery[priceField] = {};
+      if (minPrice) filterQuery[priceField].$gte = Number(minPrice);
+      if (maxPrice) filterQuery[priceField].$lte = Number(maxPrice);
     }
 
     // -------------------------
