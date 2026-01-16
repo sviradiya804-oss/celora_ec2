@@ -73,7 +73,13 @@ app.use(express.json());
 
 app.use(mongoSanitize());
 app.use(xss());
-app.use(hpp());
+app.use(hpp({
+  whitelist: [
+    'subType', 'category', 'diamondType', 'style', 'shape',
+    'metal', 'metalType', 'metalColor', 'collection', 'occasion',
+    'jewelryType', 'subCategory', 'width', 'carat'
+  ]
+}));
 
 // Allow all origins for CORS
 // Configure CORS to allow all origins
