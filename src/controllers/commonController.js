@@ -1450,10 +1450,15 @@ exports.find = async (req, res, next) => {
 
 
     // Sorting logic
-    // Sorting logic
     let priceField = 'price';
     if (indexName === 'jewelry') {
       const dType = (query.diamondType || '').toLowerCase();
+
+      // Fix: diamondType in DB can be "Both".
+      // User request: STRICT filtering. Do not auto-include "Both".
+      // If user asks for "Natural", only items marked "Natural" will show.
+      // (Items marked "Both" will NOT show unless logic is changed back or data updated).
+
       if (dType === 'lab') {
         priceField = 'pricing.metalPricing.grandTotal.lab';
       } else {
@@ -1486,36 +1491,60 @@ exports.find = async (req, res, next) => {
     const filterQuery = {};
 
     // Automatic Name-to-ID Resolution for Jewelry SubTypes
-    if (indexName === 'jewelry' && restFilters.subType && restFilters.subTypeModel) {
-      const modelName = restFilters.subTypeModel;
-      const subTypeVal = restFilters.subType;
-      // Use the same convention as the main model: name + Model, collection + s
-      const SubModel = mongoose.models[`${modelName}Model`] ||
-        (Schema[modelName] ? mongoose.model(`${modelName}Model`, Schema[modelName], `${modelName}s`) : null);
+    if (indexName === 'jewelry' && restFilters.subType) {
+      let modelName = restFilters.subTypeModel;
 
-      if (SubModel) {
-        if (Array.isArray(subTypeVal)) {
-          const resolvedIds = [];
-          for (const val of subTypeVal) {
-            if (mongoose.Types.ObjectId.isValid(val)) {
-              resolvedIds.push(val);
+      // 🧠 Auto-Deduce Model from Category if not provided
+      if (!modelName && restFilters.category) {
+        const catMap = {
+          'Bracelet': 'braceletsubtypelist',
+          'Earrings': 'earringssubtypelist',
+          'Pendant': 'pendentsubtypelist',
+          'Ring': 'engagementsubtypelist', // Default ring to engagement? or wedding? Safer to ask user, but mapped common ones
+          'Engagement Ring': 'engagementsubtypelist',
+          'Wedding Bands': 'weddingbandssubtypelist'
+          // Add other mappings as needed
+        };
+        // precise case-insensitive match if needed, but for now simple map
+        modelName = catMap[restFilters.category] || catMap[restFilters.category.value];
+      }
+
+      if (modelName) {
+        const subTypeVal = restFilters.subType;
+        // Use the same convention as the main model: name + Model, collection + s
+        const SubModel = mongoose.models[`${modelName}Model`] ||
+          (Schema[modelName] ? mongoose.model(`${modelName}Model`, Schema[modelName], `${modelName}s`) : null);
+
+        if (SubModel) {
+          if (Array.isArray(subTypeVal)) {
+            const resolvedIds = [];
+            for (const val of subTypeVal) {
+              if (mongoose.Types.ObjectId.isValid(val)) {
+                resolvedIds.push(val);
+              } else {
+                const subDoc = await SubModel.findOne({ $or: [{ name: val }, { subName: val }], isDeleted: false }).select('_id');
+                if (subDoc) resolvedIds.push(subDoc._id.toString());
+              }
+            }
+            if (resolvedIds.length > 0) {
+              restFilters.subType = resolvedIds;
             } else {
-              const subDoc = await SubModel.findOne({ $or: [{ name: val }, { subName: val }], isDeleted: false }).select('_id');
-              if (subDoc) resolvedIds.push(subDoc._id.toString());
+              delete restFilters.subType; // Don't let invalid strings pass
+            }
+          } else if (!mongoose.Types.ObjectId.isValid(subTypeVal)) {
+            const subDoc = await SubModel.findOne({ $or: [{ name: subTypeVal }, { subName: subTypeVal }], isDeleted: false }).select('_id');
+            if (subDoc) {
+              restFilters.subType = subDoc._id.toString();
+            } else {
+              delete restFilters.subType; // Don't let invalid strings pass
             }
           }
-          if (resolvedIds.length > 0) {
-            restFilters.subType = resolvedIds;
-          } else {
-            delete restFilters.subType; // Don't let invalid strings pass to query
-          }
-        } else if (!mongoose.Types.ObjectId.isValid(subTypeVal)) {
-          const subDoc = await SubModel.findOne({ $or: [{ name: subTypeVal }, { subName: subTypeVal }], isDeleted: false }).select('_id');
-          if (subDoc) {
-            restFilters.subType = subDoc._id.toString();
-          } else {
-            delete restFilters.subType; // Don't let invalid strings pass to query
-          }
+        }
+      } else {
+        // Safety: If we have a Name (not ID) but NO Model found, DELETE IT to prevent crash
+        const valToCheck = Array.isArray(restFilters.subType) ? restFilters.subType[0] : restFilters.subType;
+        if (!mongoose.Types.ObjectId.isValid(valToCheck)) {
+          delete restFilters.subType;
         }
       }
     }
@@ -1553,6 +1582,7 @@ exports.find = async (req, res, next) => {
 
       // Array values (IN)
       if (Array.isArray(val)) {
+        // If we have a pathType (real or forced string mock), use it
         if (pathType) {
           const fieldType = pathType.instance;
           targetQuery[prefix] = {
@@ -1564,13 +1594,35 @@ exports.find = async (req, res, next) => {
               return v;
             })
           };
+        } else {
+          // Fallback: If no pathType found, auto-detect types for the array
+          targetQuery[prefix] = {
+            $in: val.map(v => {
+              if (mongoose.Types.ObjectId.isValid(v)) {
+                return new mongoose.Types.ObjectId(v);
+              }
+              if (!isNaN(Number(v))) {
+                return Number(v);
+              }
+              return v;
+            })
+          };
         }
         return;
       }
 
       // 2. If it's a generic Object, it's likely a nested query (e.g. availableMetals[metalType])
       // We must recurse to find valid leaf paths.
+      // BUT FIRST: Check if it is a Mongo Operator object (e.g. { $in: [...] })
       if (typeof val === 'object' && val !== null) {
+        // If keys start with $, treat as direct query value, do NOT recurse path
+        const keys = Object.keys(val);
+        if (keys.length > 0 && keys.some(k => k.startsWith('$'))) {
+          targetQuery[prefix] = val;
+          return;
+        }
+
+        // Otherwise recurse
         for (const [subKey, subVal] of Object.entries(val)) {
           const newPrefix = prefix ? `${prefix}.${subKey}` : subKey;
           processNestedFilter(newPrefix, subVal, targetQuery);
@@ -1581,6 +1633,7 @@ exports.find = async (req, res, next) => {
       // 3. Handle Primitives (Exact Match or Wildcard)
       if (pathType) {
         const fieldType = pathType.instance;
+
         // Handle string wildcards
         if (fieldType === 'String' && typeof val === 'string' && val.includes('*')) {
           targetQuery[prefix] = { $regex: val.replace(/\*/g, '.*'), $options: 'i' };
@@ -1590,6 +1643,16 @@ exports.find = async (req, res, next) => {
           targetQuery[prefix] = Number(val);
         } else {
           // Exact match
+          targetQuery[prefix] = val;
+        }
+      } else {
+        // Fallback for paths not found in schema (e.g. Mixed or unknown)
+        if (mongoose.Types.ObjectId.isValid(val)) {
+          // If it looks like an ID, try querying as an ID (most likely intent for foreign keys)
+          targetQuery[prefix] = new mongoose.Types.ObjectId(val);
+        } else if (!isNaN(Number(val))) {
+          targetQuery[prefix] = Number(val);
+        } else {
           targetQuery[prefix] = val;
         }
       }
@@ -1637,6 +1700,7 @@ exports.find = async (req, res, next) => {
         if (mapping[field]) actualField = mapping[field];
       }
 
+      // Important: if value is array, processNestedFilter should handle it as $in
       processNestedFilter(actualField, value, filterQuery);
     }
 
@@ -1725,6 +1789,7 @@ exports.find = async (req, res, next) => {
     // -------------------------
     // Execute Query
     // -------------------------
+
     const totalCount = await Model.countDocuments(filterQuery);
     const documents = await Model.find(filterQuery)
       .sort(sortOptions)
