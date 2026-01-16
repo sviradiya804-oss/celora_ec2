@@ -1448,6 +1448,7 @@ exports.find = async (req, res, next) => {
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
+
     // Sorting logic
     // Sorting logic
     let priceField = 'price';
@@ -1477,6 +1478,7 @@ exports.find = async (req, res, next) => {
     }
 
     const sortOptions = { [effectiveSortField]: sortDirection };
+
 
     // -------------------------
     // Build Filter Query
