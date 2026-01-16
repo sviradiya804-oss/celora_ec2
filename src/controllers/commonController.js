@@ -1455,9 +1455,14 @@ exports.find = async (req, res, next) => {
       const dType = (query.diamondType || '').toLowerCase();
 
       // Fix: diamondType in DB can be "Both".
-      // User request: STRICT filtering. Do not auto-include "Both".
-      // If user asks for "Natural", only items marked "Natural" will show.
-      // (Items marked "Both" will NOT show unless logic is changed back or data updated).
+      // If user asks for "Natural", we should match "Natural" OR "Both"
+      if (restFilters.diamondType) {
+        if (dType === 'natural') {
+          restFilters.diamondType = { $in: ['Natural', 'Both'] };
+        } else if (dType === 'lab') {
+          restFilters.diamondType = { $in: ['Lab', 'Both'] };
+        }
+      }
 
       if (dType === 'lab') {
         priceField = 'pricing.metalPricing.grandTotal.lab';
