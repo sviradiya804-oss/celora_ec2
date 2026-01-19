@@ -1554,6 +1554,52 @@ exports.find = async (req, res, next) => {
       }
     }
 
+    // Automatic Name-to-ID Resolution for Occasion and Relation
+    if (indexName === 'jewelry') {
+      const resolveField = async (paramKey, modelName) => {
+        if (restFilters[paramKey]) {
+          const Model = mongoose.models[`${modelName}Model`] ||
+            (Schema[modelName] ? mongoose.model(`${modelName}Model`, Schema[modelName], `${modelName}s`) : null);
+
+          if (Model) {
+            const val = restFilters[paramKey];
+            const resolveVal = async (v) => {
+              if (mongoose.Types.ObjectId.isValid(v)) return v;
+              // Case-insensitive search match to be more forgiving
+              const doc = await Model.findOne({
+                name: { $regex: new RegExp(`^${v}$`, 'i') },
+                isDeleted: false
+              }).select('_id');
+              return doc ? doc._id.toString() : null;
+            };
+
+            if (Array.isArray(val)) {
+              const ids = [];
+              for (const v of val) {
+                const id = await resolveVal(v);
+                if (id) ids.push(id);
+              }
+              // If we found any valid IDs, replace the filter
+              if (ids.length > 0) restFilters[paramKey] = ids;
+              // If we found NO valid IDs, but there was input, we should probably leave it to fail query or delete it?
+              // Existing logic deletes it to avoid casting errors
+              else delete restFilters[paramKey];
+            } else {
+              const id = await resolveVal(val);
+              if (id) restFilters[paramKey] = id;
+              else delete restFilters[paramKey];
+            }
+          }
+        }
+      };
+
+      await resolveField('occasion', 'occasion');
+      await resolveField('occassion', 'occasion'); // Handle common typo
+      await resolveField('relation', 'relation');
+      await resolveField('relationship', 'relation');
+    }
+
+
 
     // Helper to process filters recursively
     const processNestedFilter = (prefix, val, targetQuery) => {
@@ -1676,10 +1722,10 @@ exports.find = async (req, res, next) => {
           'metalType': 'availableMetals.metalType',
           'category': 'category.value',
           'subCategory': 'subCategory.value',
-          'occasion': 'occasionNames',
-          'occassion': 'occasionNames',
-          'relation': 'relationshipNames',
-          'relationship': 'relationshipNames',
+          'occasion': 'occasion',
+          'occassion': 'occasion',
+          'relation': 'relationship',
+          'relationship': 'relationship',
           'price': priceField, // Now dynamically points to natural or lab
           'metalColor': 'availableMetals.metalType',
           'style': 'subCategory.value',
@@ -1784,6 +1830,50 @@ exports.find = async (req, res, next) => {
       }
     }
 
+    // -------------------------
+    // Calculate Price Range (Jewelry Only)
+    // -------------------------
+    // We calculate this BEFORE applying the user's minPrice/maxPrice filter,
+    // so the slider shows the full range of available items matching OTHER filters.
+    let priceRange = null;
+    if (indexName === 'jewelry') {
+      try {
+        const dType = (query.diamondType || '').toLowerCase();
+        // Determine regex for diamond color based on type
+        // DR = Natural (e.g., "White Diamond (DR)")
+        // LC = Lab Grown (e.g., "Lab White Diamond (LC)")
+        // Default to Natural (DR) if not specified or "natural"
+        const diamondColorRegex = dType === 'lab' ? /LC/ : /DR/;
+
+        const priceAgg = await Model.aggregate([
+          { $match: filterQuery },
+          // Unwind the selectedDiamonds array to process each option
+          { $unwind: { path: "$addedDiamonds.selectedDiamonds", preserveNullAndEmptyArrays: false } },
+          // Filter to keep only the relevant diamond type (Natural/DR or Lab/LC)
+          {
+            $match: {
+              "addedDiamonds.selectedDiamonds.color": { $regex: diamondColorRegex }
+            }
+          },
+          // Unwind metal pricing to get to the actual numbers
+          { $unwind: { path: "$addedDiamonds.selectedDiamonds.metalPricing", preserveNullAndEmptyArrays: false } },
+          {
+            $group: {
+              _id: null,
+              min: { $min: "$addedDiamonds.selectedDiamonds.metalPricing.priceNatural" },
+              max: { $max: "$addedDiamonds.selectedDiamonds.metalPricing.priceNatural" }
+            }
+          }
+        ]);
+
+        if (priceAgg.length > 0) {
+          priceRange = { min: priceAgg[0].min, max: priceAgg[0].max };
+        }
+      } catch (error) {
+        console.error('Price range aggregation failed:', error);
+      }
+    }
+
     // Legacy price filtering
     if ((minPrice || maxPrice) && !filterQuery[priceField]) {
       filterQuery[priceField] = {};
@@ -1821,6 +1911,7 @@ exports.find = async (req, res, next) => {
       hasPrevPage,
       nextPage: hasNextPage ? parseInt(page) + 1 : null,
       prevPage: hasPrevPage ? parseInt(page) - 1 : null,
+      priceRange, // Dynamic price range for slider
       filters: {
         applied: Object.keys(filterQuery).length > 0 ? filterQuery : null,
         sortBy: effectiveSortField,
