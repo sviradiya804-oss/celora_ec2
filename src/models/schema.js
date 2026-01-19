@@ -2087,6 +2087,7 @@ const schemas = {
   promotionalStrip: {
     promotionalStripId: { type: String },
     title: { type: String, required: true },
+    prefixtext:{ type :String},
     promotionalUrl: { type: String },
     enableTimer: { type: Boolean, default: false },
     isActive: { type: Boolean, default: false },
