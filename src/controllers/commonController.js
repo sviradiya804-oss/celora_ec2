@@ -1580,14 +1580,21 @@ exports.find = async (req, res, next) => {
                 if (id) ids.push(id);
               }
               // If we found any valid IDs, replace the filter
-              if (ids.length > 0) restFilters[paramKey] = ids;
-              // If we found NO valid IDs, but there was input, we should probably leave it to fail query or delete it?
-              // Existing logic deletes it to avoid casting errors
-              else delete restFilters[paramKey];
+              if (ids.length > 0) {
+                restFilters[paramKey] = ids;
+              } else {
+                // If NO valid IDs found, force a non-match query instead of removing the filter
+                // We use a random new ObjectId which essentially matches nothing
+                restFilters[paramKey] = new mongoose.Types.ObjectId().toString();
+              }
             } else {
               const id = await resolveVal(val);
-              if (id) restFilters[paramKey] = id;
-              else delete restFilters[paramKey];
+              if (id) {
+                restFilters[paramKey] = id;
+              } else {
+                // If ID not resolvable (and presumably strict matching desired), force non-match
+                restFilters[paramKey] = new mongoose.Types.ObjectId().toString();
+              }
             }
           }
         }
