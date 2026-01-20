@@ -46,6 +46,24 @@ try {
   }
 }
 
+// Helper to normalize images
+function normalizeImages(imgs) {
+  if (!imgs) return [];
+  if (Array.isArray(imgs)) {
+    return imgs.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+  }
+  if (typeof imgs === 'object') {
+    const out = [];
+    Object.values(imgs).forEach(v => {
+      if (Array.isArray(v)) v.forEach(u => { if (typeof u === 'string') out.push(u); });
+      else if (typeof v === 'string') out.push(v);
+    });
+    return out.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+  }
+  if (typeof imgs === 'string') return [imgs];
+  return [];
+}
+
 // Helper function to auto-apply category coupons
 async function autoApplyCategoryCoupons(cart, ProductModel) {
   try {
@@ -668,7 +686,7 @@ router.get("/:userId", async (req, res) => {
 
     const cart = await Cart.findOne(query).populate({
       path: 'items.productId',
-      select: 'title description price images category material weight dimensions'
+      select: 'title description price images category material weight dimensions cadCode'
     });
 
     if (!cart) {
@@ -691,9 +709,22 @@ router.get("/:userId", async (req, res) => {
 
     for (const item of cart.items) {
       if (item.productId) {
-        const itemTotal = item.productId.price * item.quantity;
+        const price = item.priceAtTime || item.productId.price || 0;
+        const itemTotal = price * item.quantity;
         subtotal += itemTotal;
         totalItems += item.quantity; // Add quantity to total count
+
+        // Normalize category if it's stringified JSON
+        let category = item.productId.category;
+        try {
+          if (typeof category === 'string' && category.trim().startsWith('{')) {
+            const parsed = JSON.parse(category);
+            category = parsed.value || category;
+          }
+        } catch (e) { }
+
+        const images = normalizeImages(item.productId.images || item.productId.imageUrl);
+
         validItems.push({
           ...item.toObject(),
           itemTotal,
@@ -701,12 +732,13 @@ router.get("/:userId", async (req, res) => {
             title: item.productId.title || item.productId.name,
             name: item.productId.name || item.productId.title,
             description: item.productId.description,
-            price: item.productId.price,
-            images: item.productId.images,
-            category: item.productId.category,
-            material: item.productId.material
+            price: price,
+            images: images,
+            category: category,
+            material: item.productId.material,
+            cadCode: item.productId.cadCode
           },
-          priceAtTime: item.productId.price // Store the price at purchase time
+          priceAtTime: price // Store the price at purchase time
         });
       }
     }
@@ -770,7 +802,7 @@ router.get("/session/:sessionId", async (req, res) => {
 
     const cart = await Cart.findOne(query).populate({
       path: 'items.productId',
-      select: 'title description price images category material weight dimensions'
+      select: 'title description price images category material weight dimensions cadCode'
     });
 
     if (!cart) {

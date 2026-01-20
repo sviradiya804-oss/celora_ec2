@@ -21,7 +21,7 @@ router.get('/user/:userId', async (req, res) => {
     const orders = await Order.find({ customer: userId })
       .populate('products.productId')
       .sort({ createdOn: -1 });
-    
+
     res.json({
       success: true,
       orders
@@ -90,6 +90,7 @@ router.get('/:orderId', async (req, res) => {
             price: existingDetails.price || populated.price || 0,
             category: populated.category || existingDetails.category,
             material: populated.material || existingDetails.material,
+            cadCode: populated.cadCode || existingDetails.cadCode,
             availableMetals: populated.availableMetals || existingDetails.availableMetals,
             pricing: populated.pricing || existingDetails.pricing
           });
@@ -119,6 +120,7 @@ router.get('/:orderId', async (req, res) => {
               price: existingDetails.price || doc.price || 0,
               category: doc.category || existingDetails.category,
               material: doc.material || existingDetails.material,
+              cadCode: doc.cadCode || existingDetails.cadCode,
               availableMetals: doc.availableMetals || existingDetails.availableMetals,
               pricing: doc.pricing || existingDetails.pricing
             });
@@ -171,7 +173,7 @@ router.post('/complete-order', async (req, res) => {
       createdOn: new Date(),
       updatedOn: new Date()
     });
-    
+
     await newOrder.save();
 
     const invoiceFilename = `invoice-${newOrder._id}.pdf`;
@@ -195,7 +197,7 @@ router.post('/complete-order', async (req, res) => {
       // Get customer details for email
       const User = mongoose.models.userModel || mongoose.model('userModel', Schema.user, 'users');
       const customer = await User.findById(newOrder.customer);
-      
+
       if (customer && customer.email) {
         emailStatus = await sendInvoiceEmail(
           customer.email,
@@ -222,10 +224,10 @@ router.post('/complete-order', async (req, res) => {
 
   } catch (error) {
     console.error('Order processing failed:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       message: 'Order processing failed',
-      error: error.message 
+      error: error.message
     });
   }
 });
@@ -233,9 +235,9 @@ router.post('/complete-order', async (req, res) => {
 // Test email functionality with sample images
 router.post('/test-email-with-images', async (req, res) => {
   try {
-    const { 
-      email, 
-      type = 'manufacturing', 
+    const {
+      email,
+      type = 'manufacturing',
       imageUrls = [
         'https://picsum.photos/400/300?random=1',
         'https://picsum.photos/400/300?random=2'
@@ -243,11 +245,11 @@ router.post('/test-email-with-images', async (req, res) => {
       orderId = 'TEST-ORDER-123',
       customerName = 'Test Customer'
     } = req.body;
-    
+
     if (!email) {
       return res.status(400).json({ error: 'Email is required for testing' });
     }
-    
+
     const emailData = {
       customerName: customerName,
       orderId: orderId,
@@ -255,8 +257,8 @@ router.post('/test-email-with-images', async (req, res) => {
       trackingId: 'TEST-TRACK-456',
       trackingLink: 'https://tracking.example.com/TEST-TRACK-456'
     };
-    
-    const { 
+
+    const {
       sendOrderConfirmedEmail,
       sendManufacturingEmail,
       sendQualityAssuranceEmail,
@@ -264,7 +266,7 @@ router.post('/test-email-with-images', async (req, res) => {
       sendDeliveredEmail,
       sendInvoiceEmail
     } = require('../utils/emailService');
-    
+
     let emailResult;
     switch (type.toLowerCase()) {
       case 'confirmed':
@@ -286,11 +288,11 @@ router.post('/test-email-with-images', async (req, res) => {
         emailResult = await sendInvoiceEmail(email, customerName, orderId, null);
         break;
       default:
-        return res.status(400).json({ 
-          error: 'Invalid type. Use: confirmed, manufacturing, quality, delivery, delivered, invoice' 
+        return res.status(400).json({
+          error: 'Invalid type. Use: confirmed, manufacturing, quality, delivery, delivered, invoice'
         });
     }
-    
+
     res.json({
       success: true,
       message: `Test ${type} email sent successfully with embedded images`,
@@ -303,29 +305,29 @@ router.post('/test-email-with-images', async (req, res) => {
         emailData
       }
     });
-    
+
   } catch (error) {
     console.error('Error sending test email with images:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: 'Failed to send test email',
-      details: error.message 
+      details: error.message
     });
   }
 });
 router.post('/test-email', async (req, res) => {
   try {
-    const { 
-      email, 
-      type = 'confirmed', 
+    const {
+      email,
+      type = 'confirmed',
       imageUrls = [],
       orderId = 'TEST-ORDER-123',
       customerName = 'Test Customer'
     } = req.body;
-    
+
     if (!email) {
       return res.status(400).json({ error: 'Email is required for testing' });
     }
-    
+
     const emailData = {
       customerName: customerName,
       orderId: orderId,
@@ -334,8 +336,8 @@ router.post('/test-email', async (req, res) => {
       trackingLink: 'https://tracking.example.com/TEST-TRACK-456',
       date: new Date().toLocaleDateString()
     };
-    
-    const { 
+
+    const {
       sendOrderConfirmedEmail,
       sendManufacturingEmail,
       sendQualityAssuranceEmail,
@@ -343,7 +345,7 @@ router.post('/test-email', async (req, res) => {
       sendDeliveredEmail,
       sendInvoiceEmail
     } = require('../utils/emailService');
-    
+
     let emailResult;
     switch (type.toLowerCase()) {
       case 'confirmed':
@@ -366,11 +368,11 @@ router.post('/test-email', async (req, res) => {
         emailResult = await sendInvoiceEmail(email, customerName, orderId, null);
         break;
       default:
-        return res.status(400).json({ 
-          error: 'Invalid type. Use: confirmed, manufacturing, quality, delivery, delivered, invoice' 
+        return res.status(400).json({
+          error: 'Invalid type. Use: confirmed, manufacturing, quality, delivery, delivered, invoice'
         });
     }
-    
+
     res.json({
       success: true,
       message: `Test ${type} email sent successfully`,
@@ -382,12 +384,12 @@ router.post('/test-email', async (req, res) => {
         emailData
       }
     });
-    
+
   } catch (error) {
     console.error('Error sending test email:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: 'Failed to send test email',
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -396,34 +398,34 @@ router.post('/test-email', async (req, res) => {
 router.put('/:orderId/status', async (req, res) => {
   try {
     const { orderId } = req.params;
-    const { 
-      newStatus, 
-      statusMessage, 
-      customerEmail, 
-      images = [] 
+    const {
+      newStatus,
+      statusMessage,
+      customerEmail,
+      images = []
     } = req.body;
-    
+
     if (!newStatus) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: 'newStatus is required' 
+        error: 'newStatus is required'
       });
     }
-    
+
     // Find order
     const order = await Order.findOne({ orderId });
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: 'Order not found' 
+        error: 'Order not found'
       });
     }
-    
+
     // Update order status
     order.status = newStatus;
     order.updatedOn = new Date();
     await order.save();
-    
+
     // Get customer information
     let customer = null;
     if (customerEmail) {
@@ -434,17 +436,17 @@ router.put('/:orderId/status', async (req, res) => {
       const User = mongoose.models.userModel || mongoose.model('userModel', Schema.user, 'users');
       customer = await User.findById(order.customer);
     }
-    
+
     if (!customer || !customer.email) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
-        error: 'Customer email not found' 
+        error: 'Customer email not found'
       });
     }
-    
+
     // Send unified email notification
     const { sendUnifiedOrderEmail } = require('../utils/unifiedEmailService');
-    
+
     const emailData = {
       customerEmail: customer.email,
       customerName: customer.name || 'Customer',
@@ -456,9 +458,9 @@ router.put('/:orderId/status', async (req, res) => {
       images: images,
       showNextSteps: true
     };
-    
+
     const emailResult = await sendUnifiedOrderEmail(emailData);
-    
+
     res.json({
       success: true,
       message: `Order status updated to ${newStatus} and email notification sent`,
@@ -470,13 +472,13 @@ router.put('/:orderId/status', async (req, res) => {
       emailSent: emailResult.success,
       emailResult: emailResult
     });
-    
+
   } catch (error) {
     console.error('Error updating order status:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to update order status',
-      details: error.message 
+      details: error.message
     });
   }
 });
@@ -485,42 +487,42 @@ router.put('/:orderId/status', async (req, res) => {
 router.post('/send-status-email', async (req, res) => {
   try {
     const { orderId, status, imageUrls = [] } = req.body;
-    
+
     if (!orderId || !status) {
-      return res.status(400).json({ 
-        error: 'orderId and status are required' 
+      return res.status(400).json({
+        error: 'orderId and status are required'
       });
     }
-    
+
     const order = await Order.findOne({ orderId }).populate('customer');
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
-    
+
     // Get customer email
     const User = mongoose.models.userModel || mongoose.model('userModel', Schema.user, 'users');
     const customer = await User.findById(order.customer);
-    
+
     if (!customer || !customer.email) {
       return res.status(400).json({ error: 'Customer email not found' });
     }
-    
+
     const emailData = {
       customerName: customer.name || 'Customer',
       orderId: order.orderId,
       trackingId: order.progress?.outForDelivery?.trackingId || '',
       trackingLink: order.progress?.outForDelivery?.trackingLink || ''
     };
-    
+
     // Import email functions
-    const { 
+    const {
       sendOrderConfirmedEmail,
       sendManufacturingEmail,
       sendQualityAssuranceEmail,
       sendOutForDeliveryEmail,
       sendDeliveredEmail
     } = require('../utils/emailService');
-    
+
     let emailResult;
     switch (status) {
       case 'Confirmed':
@@ -541,19 +543,19 @@ router.post('/send-status-email', async (req, res) => {
       default:
         return res.status(400).json({ error: 'Invalid status' });
     }
-    
+
     res.json({
       success: true,
       message: `${status} email sent successfully`,
       emailResult,
       imagesAttached: imageUrls.length
     });
-    
+
   } catch (error) {
     console.error('Error sending status email:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       error: 'Failed to send status email',
-      details: error.message 
+      details: error.message
     });
   }
 });

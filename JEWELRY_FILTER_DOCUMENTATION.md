@@ -40,6 +40,20 @@ The backend dynamically selects the price path based on `diamondType`.
 | `?diamondType=Natural` (Default) | `pricing.metalPricing.grandTotal.natural` |
 | `?diamondType=Lab` | `pricing.metalPricing.grandTotal.lab` |
 
+
+
+### 🔍 Response Metadata: `priceRange`
+The API now returns a `priceRange` object in the root response, calculated **based on current filters** (excluding the price filter itself). Use this to power your price slider.
+
+```json
+{
+  "priceRange": {
+    "min": 500,
+    "max": 15000
+  }
+}
+```
+
 ---
 
 ## 🎨 Jewelry Attribute Filters (Aliases)
@@ -51,7 +65,7 @@ We map user-friendly query parameters to complex nested database paths.
 | :--- | :--- | :--- | :--- |
 | **`style`** | `subCategory.value` | Filter by the "Style" tab options. | `?style=Forever` |
 | **`subType`** | `subType` | **Smart Filter**: Accepts ID **OR** Name. | `?subType=Curved` |
-| **`subTypeModel`** | `subTypeModel` | **Required with subType Name**. The collection to lookup. | `?subTypeModel=weddingbandssubtypelist` |
+| **`subTypeModel`** | `subTypeModel` | **Optional if category is set**. The collection to lookup. | `?subTypeModel=weddingbandssubtypelist` |
 | `category` | `category.value` | Main category. | `?category=Rings` |
 | `subCategory` | `subCategory.value` | Sub-category name. | `?subCategory=Solitaire` |
 | `occasion` | `occasionNames` | Occasion tagging. | `?occasion=Anniversary` |

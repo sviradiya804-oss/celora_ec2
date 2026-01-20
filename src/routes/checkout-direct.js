@@ -53,6 +53,24 @@ function computeOrderAmountInCents(order) {
   return Math.round(Number(total) * 100);
 }
 
+// Helper to normalize images
+function normalizeImages(imgs) {
+  if (!imgs) return [];
+  if (Array.isArray(imgs)) {
+    return imgs.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+  }
+  if (typeof imgs === 'object') {
+    const out = [];
+    Object.values(imgs).forEach(v => {
+      if (Array.isArray(v)) v.forEach(u => { if (typeof u === 'string') out.push(u); });
+      else if (typeof v === 'string') out.push(v);
+    });
+    return out.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+  }
+  if (typeof imgs === 'string') return [imgs];
+  return [];
+}
+
 // Helper: compute cart total (similar to cart.js logic)
 async function computeCartTotal(cart) {
   let subtotal = 0;
@@ -73,7 +91,11 @@ async function computeCartTotal(cart) {
         return metalId && metalId.toString() === selectedMetalId.toString();
       });
       if (pricingEntry?.finalPrice) {
-        finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || finalPrice;
+        // Only override if the item doesn't have a specific stored price (e.g. for custom configs)
+        // or if the stored price is 0
+        if (!item.priceAtTime || item.priceAtTime <= 0) {
+          finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || finalPrice;
+        }
       }
     }
 
@@ -239,6 +261,11 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
     // Compute cart totals
     const { subtotal, itemsWithPrices } = await computeCartTotal(cart);
 
+    const models = require('../models');
+    const Exchangerate = models.Exchangerate;
+
+    // ...
+
     // Apply coupon discount if present
     let discountAmount = 0;
     let finalTotal = subtotal;
@@ -259,7 +286,27 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       }
     }
 
-    const amountInCents = Math.round(finalTotal * 100);
+    // --- Currency Conversion Logic ---
+    let convertedTotal = finalTotal;
+    let appliedRate = 1;
+    let targetCurrency = currency.toUpperCase();
+
+    if (targetCurrency !== 'USD') {
+      const exchangeRateDoc = await Exchangerate.findOne({
+        currencyCode: targetCurrency,
+        isActive: true
+      }).lean();
+
+      if (exchangeRateDoc) {
+        appliedRate = exchangeRateDoc.rate;
+        convertedTotal = finalTotal * appliedRate;
+        console.log(`💱 Converting payment: ${finalTotal} USD * ${appliedRate} = ${convertedTotal} ${targetCurrency}`);
+      } else {
+        console.warn(`⚠️ No exchange rate found for ${targetCurrency}. Using USD value as nominal (May be incorrect if intentional).`);
+      }
+    }
+
+    const amountInCents = Math.round(convertedTotal * 100);
 
     if (amountInCents <= 0) {
       return res.status(400).json({ success: false, error: 'Order amount invalid' });
@@ -338,10 +385,13 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             title: product.title || product.name,
             name: product.name || product.title,
             description: product.description,
-            images: product.images || [],
-            category: product.category,
+            images: normalizeImages(product.images || product.imageUrl),
+            category: (typeof product.category === 'string' && product.category.startsWith('{'))
+              ? (JSON.parse(product.category).value || product.category)
+              : product.category,
             material: product.material,
             price: calculatedPrice,
+            cadCode: product.cadCode,
             selectedVariant: selectedVariant
           }
         });

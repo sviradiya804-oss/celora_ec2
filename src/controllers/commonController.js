@@ -1418,7 +1418,23 @@ exports.findOne = async (req, res, next) => {
 exports.find = async (req, res, next) => {
   console.log('Find request query:', req.query);
   let indexName = req.params.indexName;
-  const query = Object.keys(req.body).length > 0 ? req.body : req.query;
+  const unparsedQuery = Object.keys(req.body).length > 0 ? req.body : req.query;
+  // Clone query to allow modification
+  let query = { ...unparsedQuery };
+
+  // Support 'filters' param as JSON string (e.g. ?filters={"price":...})
+  if (query.filters && typeof query.filters === 'string') {
+    try {
+      const parsedFilters = JSON.parse(query.filters);
+      // Merge parsed filters into the main query object
+      query = { ...query, ...parsedFilters };
+      // Remove the original string field to avoid processing it as a field
+      delete query.filters;
+      console.log('Parsed filters param:', parsedFilters);
+    } catch (e) {
+      console.error('Failed to parse filters param:', e);
+    }
+  }
 
   try {
     if (indexName === 'helddiamond') indexName = 'diamond';
@@ -1503,12 +1519,17 @@ exports.find = async (req, res, next) => {
       if (!modelName && restFilters.category) {
         const catMap = {
           'Bracelet': 'braceletsubtypelist',
+          'Bracelets': 'braceletsubtypelist',
           'Earrings': 'earringssubtypelist',
+          'Earring': 'earringssubtypelist',
           'Pendant': 'pendentsubtypelist',
-          'Ring': 'engagementsubtypelist', // Default ring to engagement? or wedding? Safer to ask user, but mapped common ones
+          'Pendants': 'pendentsubtypelist',
+          'Ring': 'engagementsubtypelist',
+          'Rings': 'engagementsubtypelist',
           'Engagement Ring': 'engagementsubtypelist',
-          'Wedding Bands': 'weddingbandssubtypelist'
-          // Add other mappings as needed
+          'Engagement Rings': 'engagementsubtypelist',
+          'Wedding Bands': 'weddingbandssubtypelist',
+          'Wedding Band': 'weddingbandssubtypelist'
         };
         // precise case-insensitive match if needed, but for now simple map
         modelName = catMap[restFilters.category] || catMap[restFilters.category.value];
@@ -1733,6 +1754,7 @@ exports.find = async (req, res, next) => {
           'occassion': 'occasion',
           'relation': 'relationship',
           'relationship': 'relationship',
+          'jewelryType': 'category.value',
           'price': priceField, // Now dynamically points to natural or lab
           'metalColor': 'availableMetals.metalType',
           'style': 'subCategory.value',

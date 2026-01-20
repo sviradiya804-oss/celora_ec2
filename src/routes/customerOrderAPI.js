@@ -101,7 +101,8 @@ async function enrichProductData(product, index) {
     } : null,
     // Include metal/variation selection if available
     selectedMetal: existingDetails.selectedMetal || prodDoc?.selectedMetal,
-    selectedVariation: existingDetails.selectedVariation || prodDoc?.selectedVariation
+    selectedVariation: existingDetails.selectedVariation || prodDoc?.selectedVariation,
+    cadCode: existingDetails.cadCode || prodDoc?.cadCode
   };
 }
 
@@ -110,7 +111,7 @@ async function enrichProductData(product, index) {
  */
 function formatProgress(progress) {
   if (!progress) return [];
-  
+
   const progressSteps = [];
   const stepConfigs = [
     {
@@ -185,12 +186,12 @@ function formatProgress(progress) {
 router.get('/', protect, async (req, res) => {
   try {
     const userId = req.user._id;
-    const { 
-      page = 1, 
-      limit = 10, 
-      status, 
-      sortBy = 'createdOn', 
-      sortOrder = 'desc' 
+    const {
+      page = 1,
+      limit = 10,
+      status,
+      sortBy = 'createdOn',
+      sortOrder = 'desc'
     } = req.query;
 
     // Build query
@@ -254,10 +255,10 @@ router.get('/', protect, async (req, res) => {
 
   } catch (error) {
     console.error('Error fetching customer orders:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to fetch orders',
-      message: error.message 
+      message: error.message
     });
   }
 });
@@ -273,11 +274,11 @@ router.get('/:orderId', protect, async (req, res) => {
 
     // Build query
     const query = { orderId };
-    
+
     // Check for SUPERADMIN role (case-insensitive)
     const roleName = req.user.role && req.user.role.name ? req.user.role.name : '';
     const isSuperAdmin = roleName.toUpperCase() === 'SUPERADMIN';
-    
+
     if (!isSuperAdmin) {
       query.customer = userId;
     }
@@ -286,14 +287,14 @@ router.get('/:orderId', protect, async (req, res) => {
 
     // Find order and verify ownership
     const order = await Order.findOne(query)
-    .populate('products.productId')
-    .select('-__v -updatedBy')
-    .lean();
+      .populate('products.productId')
+      .select('-__v -updatedBy')
+      .lean();
 
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: 'Order not found' 
+        error: 'Order not found'
       });
     }
 
@@ -305,38 +306,38 @@ router.get('/:orderId', protect, async (req, res) => {
     // Format progress
     const progressSteps = formatProgress(order.progress);
     const currentStep = progressSteps.length > 0 ? progressSteps[progressSteps.length - 1] : null;
-    
+
     // Determine next step
     let nextStep = null;
     if (!order.progress?.confirmed) {
-      nextStep = { 
-        step: 'confirmed', 
-        title: 'Order Confirmation', 
-        description: 'Waiting for payment confirmation' 
+      nextStep = {
+        step: 'confirmed',
+        title: 'Order Confirmation',
+        description: 'Waiting for payment confirmation'
       };
     } else if (!order.progress?.manufacturing) {
-      nextStep = { 
-        step: 'manufacturing', 
-        title: 'Manufacturing', 
-        description: 'Your jewelry will begin production soon' 
+      nextStep = {
+        step: 'manufacturing',
+        title: 'Manufacturing',
+        description: 'Your jewelry will begin production soon'
       };
     } else if (!order.progress?.qualityAssurance) {
-      nextStep = { 
-        step: 'qualityAssurance', 
-        title: 'Quality Assurance', 
-        description: 'Final inspection and polishing' 
+      nextStep = {
+        step: 'qualityAssurance',
+        title: 'Quality Assurance',
+        description: 'Final inspection and polishing'
       };
     } else if (!order.progress?.outForDelivery) {
-      nextStep = { 
-        step: 'outForDelivery', 
-        title: 'Shipping', 
-        description: 'Preparing for shipment' 
+      nextStep = {
+        step: 'outForDelivery',
+        title: 'Shipping',
+        description: 'Preparing for shipment'
       };
     } else if (!order.progress?.delivered) {
-      nextStep = { 
-        step: 'delivered', 
-        title: 'Delivery', 
-        description: 'On the way to you' 
+      nextStep = {
+        step: 'delivered',
+        title: 'Delivery',
+        description: 'On the way to you'
       };
     }
 
@@ -352,7 +353,7 @@ router.get('/:orderId', protect, async (req, res) => {
       referenceId: order.referenceId,
       status: order.status,
       paymentStatus: order.paymentStatus,
-      
+
       // Dates
       createdOn: order.createdOn,
       updatedOn: order.updatedOn,
@@ -361,12 +362,12 @@ router.get('/:orderId', protect, async (req, res) => {
         month: 'long',
         day: 'numeric'
       }),
-      
+
       // Products
       products: enrichedProducts,
       productCount: enrichedProducts.length,
       hasMultipleProducts: enrichedProducts.length > 1,
-      
+
       // Pricing
       subtotal: subtotal,
       formattedSubtotal: formatCurrency(subtotal, order.currency),
@@ -379,24 +380,24 @@ router.get('/:orderId', protect, async (req, res) => {
       total: order.total,
       formattedTotal: formatCurrency(order.total, order.currency),
       currency: order.currency || 'USD',
-      
+
       // Progress tracking
       progress: progressSteps,
       currentStep: currentStep,
       nextStep: nextStep,
       progressPercentage: (progressSteps.length / 5) * 100,
       isDelivered: !!order.progress?.delivered,
-      
+
       // Tracking information
       tracking: order.progress?.outForDelivery ? {
         trackingId: order.progress.outForDelivery.trackingId,
         trackingLink: order.progress.outForDelivery.trackingLink,
         carrier: order.progress.outForDelivery.carrier || 'Standard Delivery',
         shippedDate: order.progress.outForDelivery.date,
-        estimatedDelivery: order.estimatedDeliveryDate || 
+        estimatedDelivery: order.estimatedDeliveryDate ||
           new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString()
       } : null,
-      
+
       // Addresses
       shippingAddress: order.shippingAddress ? {
         name: `${order.shippingAddress.firstName || ''} ${order.shippingAddress.lastName || ''}`.trim(),
@@ -413,7 +414,7 @@ router.get('/:orderId', protect, async (req, res) => {
           order.shippingAddress.country
         ].filter(Boolean).join(', ')
       } : null,
-      
+
       billingAddress: order.billingAddress ? {
         name: `${order.billingAddress.firstName || ''} ${order.billingAddress.lastName || ''}`.trim(),
         address: order.billingAddress.address,
@@ -429,7 +430,7 @@ router.get('/:orderId', protect, async (req, res) => {
           order.billingAddress.country
         ].filter(Boolean).join(', ')
       } : null,
-      
+
       // Payment details (limited for security)
       payment: order.paymentDetails ? {
         method: order.paymentDetails.paymentMethod || order.paymetmethod || 'card',
@@ -439,7 +440,7 @@ router.get('/:orderId', protect, async (req, res) => {
         currency: order.paymentDetails.currency || order.currency || 'USD',
         paidAt: order.paymentDetails.createdOn || order.createdOn
       } : null,
-      
+
       // Additional info
       invoiceUrl: order.invoicePath,
       hasInvoice: !!order.invoicePath,
@@ -454,10 +455,10 @@ router.get('/:orderId', protect, async (req, res) => {
 
   } catch (error) {
     console.error('Error fetching order details:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to fetch order details',
-      message: error.message 
+      message: error.message
     });
   }
 });
@@ -472,7 +473,7 @@ router.get('/:orderId/tracking', protect, async (req, res) => {
     const userId = req.user._id;
 
     const query = { orderId };
-    
+
     const roleName = req.user.role && req.user.role.name ? req.user.role.name : '';
     const isSuperAdmin = roleName.toUpperCase() === 'SUPERADMIN';
 
@@ -481,18 +482,18 @@ router.get('/:orderId/tracking', protect, async (req, res) => {
     }
 
     const order = await Order.findOne(query)
-    .select('orderId status progress shippingAddress estimatedDeliveryDate')
-    .lean();
+      .select('orderId status progress shippingAddress estimatedDeliveryDate')
+      .lean();
 
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: 'Order not found' 
+        error: 'Order not found'
       });
     }
 
     if (!order.progress?.outForDelivery) {
-      return res.status(400).json({ 
+      return res.status(400).json({
         success: false,
         error: 'Order has not been shipped yet',
         message: 'Tracking information will be available once the order is shipped'
@@ -506,7 +507,7 @@ router.get('/:orderId/tracking', protect, async (req, res) => {
       trackingLink: order.progress.outForDelivery.trackingLink,
       carrier: order.progress.outForDelivery.carrier || 'Standard Delivery',
       shippedDate: order.progress.outForDelivery.date,
-      estimatedDelivery: order.estimatedDeliveryDate || 
+      estimatedDelivery: order.estimatedDeliveryDate ||
         new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', {
           year: 'numeric',
           month: 'long',
@@ -528,10 +529,10 @@ router.get('/:orderId/tracking', protect, async (req, res) => {
 
   } catch (error) {
     console.error('Error fetching tracking info:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to fetch tracking information',
-      message: error.message 
+      message: error.message
     });
   }
 });
@@ -546,7 +547,7 @@ router.get('/:orderId/invoice', protect, async (req, res) => {
     const userId = req.user._id;
 
     const query = { orderId };
-    
+
     const roleName = req.user.role && req.user.role.name ? req.user.role.name : '';
     const isSuperAdmin = roleName.toUpperCase() === 'SUPERADMIN';
 
@@ -555,18 +556,18 @@ router.get('/:orderId/invoice', protect, async (req, res) => {
     }
 
     const order = await Order.findOne(query)
-    .select('orderId invoicePath paymentStatus')
-    .lean();
+      .select('orderId invoicePath paymentStatus')
+      .lean();
 
     if (!order) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
-        error: 'Order not found' 
+        error: 'Order not found'
       });
     }
 
     if (!order.invoicePath) {
-      return res.status(404).json({ 
+      return res.status(404).json({
         success: false,
         error: 'Invoice not available',
         message: 'Invoice will be generated after payment confirmation'
@@ -584,10 +585,10 @@ router.get('/:orderId/invoice', protect, async (req, res) => {
 
   } catch (error) {
     console.error('Error fetching invoice:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to fetch invoice',
-      message: error.message 
+      message: error.message
     });
   }
 });
@@ -639,10 +640,10 @@ router.get('/stats/summary', protect, async (req, res) => {
 
   } catch (error) {
     console.error('Error fetching order stats:', error);
-    res.status(500).json({ 
+    res.status(500).json({
       success: false,
       error: 'Failed to fetch order statistics',
-      message: error.message 
+      message: error.message
     });
   }
 });

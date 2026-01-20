@@ -56,6 +56,24 @@ function mapStripeCardError(err) {
   }
 }
 
+// Helper to normalize images
+function normalizeImages(imgs) {
+  if (!imgs) return [];
+  if (Array.isArray(imgs)) {
+    return imgs.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+  }
+  if (typeof imgs === 'object') {
+    const out = [];
+    Object.values(imgs).forEach(v => {
+      if (Array.isArray(v)) v.forEach(u => { if (typeof u === 'string') out.push(u); });
+      else if (typeof v === 'string') out.push(v);
+    });
+    return out.filter(i => typeof i === 'string' && (i.startsWith('http') || i.startsWith('/')));
+  }
+  if (typeof imgs === 'string') return [imgs];
+  return [];
+}
+
 // POST /api/cart/checkout-with-payment
 // Accepts either a Stripe token (tok_...) or raw card details (test use only)
 router.post('/', async (req, res) => {
@@ -173,13 +191,24 @@ router.post('/', async (req, res) => {
     for (const item of cart.items) {
       // try to get product details
       let prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
+
+      let category = prod?.category;
+      try {
+        if (typeof category === 'string' && category.trim().startsWith('{')) {
+          const parsed = JSON.parse(category);
+          category = parsed.value || category;
+        }
+      } catch (e) { }
+
       const productDetails = prod ? {
         title: prod.title || prod.name,
         name: prod.name,
         description: prod.description,
-        images: prod.images || (prod.imageUrl ? [prod.imageUrl] : []),
+        images: normalizeImages(prod.images || prod.imageUrl),
         imageUrl: (prod.images && prod.images[0]) || prod.imageUrl || null,
-        price: prod.price || item.priceAtTime || 0
+        price: prod.price || item.priceAtTime || 0,
+        cadCode: prod.cadCode,
+        category: category
       } : (item.productDetails || {});
 
       newOrder.products.push({

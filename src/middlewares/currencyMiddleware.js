@@ -24,7 +24,15 @@ const resolveCurrency = async (req, res, next) => {
       country = req.query.country;
       source = 'query';
     }
-    
+    // Priority 1.5: Body parameters (for POST requests)
+    else if (req.body && req.body.currency) {
+      currency = req.body.currency.toUpperCase();
+      source = 'body';
+    } else if (req.body && req.body.country) {
+      country = req.body.country;
+      source = 'body';
+    }
+
     // Priority 2: Headers (x-currency or x-country)
     else if (req.headers['x-currency']) {
       currency = req.headers['x-currency'].toUpperCase();
@@ -33,7 +41,7 @@ const resolveCurrency = async (req, res, next) => {
       country = req.headers['x-country'];
       source = 'header';
     }
-    
+
     // Priority 3: Authenticated user's profile
     else if (req.user) {
       try {
@@ -41,12 +49,12 @@ const resolveCurrency = async (req, res, next) => {
         const user = await User.findById(req.user._id || req.user.id)
           .select('preferredCurrency preferredCountry exchangeRate')
           .lean();
-        
+
         if (user) {
           currency = user.preferredCurrency || null;
           country = user.preferredCountry || null;
           source = 'profile';
-          
+
           // Also attach exchangeRate reference if available
           if (user.exchangeRate) {
             req.userExchangeRateId = user.exchangeRate;

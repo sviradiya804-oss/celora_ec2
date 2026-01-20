@@ -88,6 +88,7 @@ const schemas = {
           category: { type: String },
           material: { type: String },
           price: { type: Number },
+          cadCode: { type: String },
           images: { type: [String] }
         },
         // Engraving Details for this product
@@ -2087,7 +2088,7 @@ const schemas = {
   promotionalStrip: {
     promotionalStripId: { type: String },
     title: { type: String, required: true },
-    prefixtext:{ type :String},
+    prefixtext: { type: String },
     promotionalUrl: { type: String },
     enableTimer: { type: Boolean, default: false },
     isActive: { type: Boolean, default: false },
