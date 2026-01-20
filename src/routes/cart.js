@@ -1177,12 +1177,13 @@ router.get("/customer-info/:userId", async (req, res) => {
 // Checkout (creates Stripe session)
 router.post("/checkout", async (req, res) => {
   try {
-    const { sessionId, userId, shippingDetails } = req.body;
+    const { sessionId, userId, shippingDetails, currency = "usd" } = req.body;
+    const stripeCurrency = currency.toLowerCase();
 
     if (!sessionId || !userId) {
       return res.status(400).json({ error: "SessionId and userId are required" });
     }
-    console.log(userId, sessionId);
+    console.log(userId, sessionId, stripeCurrency);
 
     // Parse shipping details if provided
     let parsedShippingDetails = null;
@@ -1374,7 +1375,7 @@ router.post("/checkout", async (req, res) => {
       // Add main product to Stripe line items
       updatedItems.push({
         price_data: {
-          currency: "usd",
+          currency: stripeCurrency,
           product_data: {
             name: productName,
             description: productDescription,
@@ -1576,9 +1577,15 @@ router.post("/checkout", async (req, res) => {
     console.log("Customer data for Stripe:", customerData);
     console.log("Use existing Stripe customer:", useStripeCustomer, customer?.stripeCustomerId);
 
+    // Determine valid payment methods based on currency
+    let validPaymentMethods = ["card"];
+    if (stripeCurrency === 'usd') {
+      validPaymentMethods = ["card", "affirm"];
+    }
+
     // Create enhanced Stripe checkout session with customer pre-filling
     const sessionConfig = {
-      payment_method_types: ["card", "affirm"], // Add Affirm payment option
+      payment_method_types: validPaymentMethods, // Dynamic payment options
       line_items: updatedItems,
       mode: "payment",
       success_url: `${PAYMENT_SUCCESS_URL}?session_id={CHECKOUT_SESSION_ID}`,

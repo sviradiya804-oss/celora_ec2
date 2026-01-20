@@ -263,10 +263,16 @@ router.post("/create-checkout-intent", async (req, res) => {
     // If cart has an existing intent that is incomplete, we could reuse it, 
     // but often safer to create new or update if ID exists.
 
+    // Determine valid payment methods based on currency
+    let validPaymentMethods = ['card'];
+    if (stripeCurrency === 'usd') {
+      validPaymentMethods = ['card', 'affirm', 'cashapp', 'amazon_pay'];
+    }
+
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
       currency: stripeCurrency,
-      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
+      payment_method_types: validPaymentMethods,
       metadata: {
         cartId: cart._id.toString(),
         userId: cart.userId ? cart.userId.toString() : (userId || 'guest'),
@@ -300,11 +306,17 @@ router.post("/create-payment-intent", async (req, res) => {
 
     const stripeCurrency = currency.toLowerCase();
 
+    // Determine valid payment methods based on currency
+    let validPaymentMethods = ['card'];
+    if (stripeCurrency === 'usd') {
+      validPaymentMethods = ['card', 'affirm', 'cashapp', 'amazon_pay'];
+    }
+
     // Create the PaymentIntent
     const paymentIntent = await stripe.paymentIntents.create({
       amount,
       currency: stripeCurrency,
-      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
+      payment_method_types: validPaymentMethods,
     });
 
     res.json({

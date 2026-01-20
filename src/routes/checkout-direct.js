@@ -281,12 +281,20 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
           let updatedPI = existingPI;
           // If amount or currency changed, update the payment intent
           const stripeCurrency = currency.toLowerCase();
+
+          // Determine valid payment methods based on currency
+          let validPaymentMethods = ['card'];
+          if (stripeCurrency === 'usd') {
+            validPaymentMethods = ['card', 'affirm', 'cashapp', 'amazon_pay'];
+          }
+
           if (existingPI.amount !== amountInCents || existingPI.currency !== stripeCurrency) {
             updatedPI = await stripe.paymentIntents.update(existingPI.id, {
               amount: amountInCents,
-              currency: stripeCurrency
+              currency: stripeCurrency,
+              payment_method_types: validPaymentMethods
             });
-            console.log(`🔄 Updated existing Payment Intent ${updatedPI.id} with new amount: ${amountInCents}`);
+            console.log(`🔄 Updated existing Payment Intent ${updatedPI.id} with new amount: ${amountInCents} and currency: ${stripeCurrency}`);
           }
 
           console.log(`♻️ Reusing existing Payment Intent ${updatedPI.id} for Order ${updatedPI.metadata.orderId}`);
@@ -374,11 +382,18 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
 
     await order.save();
 
+    // Determine valid payment methods based on currency
+    const stripeCurrency = currency.toLowerCase();
+    let validPaymentMethods = ['card'];
+    if (stripeCurrency === 'usd') {
+      validPaymentMethods = ['card', 'affirm', 'cashapp', 'amazon_pay'];
+    }
+
     // Create Payment Intent
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
-      currency: currency.toLowerCase(),
-      payment_method_types: ['card', 'affirm', 'cashapp', 'amazon_pay'],
+      currency: stripeCurrency,
+      payment_method_types: validPaymentMethods,
       metadata: {
         orderId: order.orderId,
         cartId: cart._id.toString(),
