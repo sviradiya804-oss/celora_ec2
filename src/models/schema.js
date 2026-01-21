@@ -186,8 +186,8 @@ const schemas = {
     billingAddress: {
       firstName: { type: String },
       lastName: { type: String },
-      address: { type: String },
-      apartment: { type: String },
+      address1: { type: String },
+      address2: { type: String },
       city: { type: String },
       state: { type: String },
       zipCode: { type: String },
@@ -196,8 +196,8 @@ const schemas = {
     shippingAddress: {
       firstName: { type: String },
       lastName: { type: String },
-      address: { type: String },
-      apartment: { type: String },
+      address1: { type: String },
+      address2: { type: String },
       city: { type: String },
       state: { type: String },
       zipCode: { type: String },
