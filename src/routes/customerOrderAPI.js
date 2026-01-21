@@ -401,15 +401,17 @@ router.get('/:orderId', protect, async (req, res) => {
       // Addresses
       shippingAddress: order.shippingAddress ? {
         name: `${order.shippingAddress.firstName || ''} ${order.shippingAddress.lastName || ''}`.trim(),
-        address: order.shippingAddress.address,
-        apartment: order.shippingAddress.apartment,
+        address1: order.shippingAddress.address1,
+        address2: order.shippingAddress.address2,
         city: order.shippingAddress.city,
         state: order.shippingAddress.state,
         zipCode: order.shippingAddress.zipCode,
         country: order.shippingAddress.country,
+        email: order.shippingAddress.email,
+        phone: order.shippingAddress.phone,
         fullAddress: [
-          order.shippingAddress.address,
-          order.shippingAddress.apartment,
+          order.shippingAddress.address1,
+          order.shippingAddress.address2,
           `${order.shippingAddress.city}, ${order.shippingAddress.state} ${order.shippingAddress.zipCode}`,
           order.shippingAddress.country
         ].filter(Boolean).join(', ')
@@ -417,15 +419,17 @@ router.get('/:orderId', protect, async (req, res) => {
 
       billingAddress: order.billingAddress ? {
         name: `${order.billingAddress.firstName || ''} ${order.billingAddress.lastName || ''}`.trim(),
-        address: order.billingAddress.address,
-        apartment: order.billingAddress.apartment,
+        address1: order.billingAddress.address1,
+        address2: order.billingAddress.address2,
         city: order.billingAddress.city,
         state: order.billingAddress.state,
         zipCode: order.billingAddress.zipCode,
         country: order.billingAddress.country,
+        email: order.billingAddress.email,
+        phone: order.billingAddress.phone,
         fullAddress: [
-          order.billingAddress.address,
-          order.billingAddress.apartment,
+          order.billingAddress.address1,
+          order.billingAddress.address2,
           `${order.billingAddress.city}, ${order.billingAddress.state} ${order.billingAddress.zipCode}`,
           order.billingAddress.country
         ].filter(Boolean).join(', ')

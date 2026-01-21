@@ -2034,7 +2034,7 @@ router.post("/checkout-with-payment", async (req, res) => {
 
     // Billing and shipping address validation are optional; if provided validate required fields
     if (billingAddress) {
-      const requiredBillingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+      const requiredBillingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country', 'email', 'phone'];
       for (const field of requiredBillingFields) {
         if (!billingAddress[field] || billingAddress[field].trim().length === 0) {
           return res.status(400).json({ success: false, error: `Billing address ${field} is required` });
@@ -2046,7 +2046,7 @@ router.post("/checkout-with-payment", async (req, res) => {
     }
 
     if (shippingAddress) {
-      const requiredShippingFields = ['firstName', 'lastName', 'address', 'city', 'state', 'zipCode', 'country'];
+      const requiredShippingFields = ['firstName', 'lastName', 'address1', 'city', 'state', 'zipCode', 'country', 'email', 'phone'];
       for (const field of requiredShippingFields) {
         if (!shippingAddress[field] || shippingAddress[field].trim().length === 0) {
           return res.status(400).json({ success: false, error: `Shipping address ${field} is required` });
@@ -2206,8 +2206,8 @@ router.post("/checkout-with-payment", async (req, res) => {
             }
           };
           if (billingAddress) {
-            tokenPayload.card.address_line1 = billingAddress.address;
-            tokenPayload.card.address_line2 = billingAddress.apartment || null;
+            tokenPayload.card.address_line1 = billingAddress.address1;
+            tokenPayload.card.address_line2 = billingAddress.address2 || null;
             tokenPayload.card.address_city = billingAddress.city;
             tokenPayload.card.address_state = billingAddress.state;
             tokenPayload.card.address_zip = billingAddress.zipCode;
@@ -2222,8 +2222,8 @@ router.post("/checkout-with-payment", async (req, res) => {
               email: email || undefined,
               phone: phone || undefined,
               address: billingAddress ? {
-                line1: billingAddress.address,
-                line2: billingAddress.apartment || null,
+                line1: billingAddress.address1,
+                line2: billingAddress.address2 || null,
                 city: billingAddress.city,
                 state: billingAddress.state,
                 postal_code: billingAddress.zipCode,
@@ -2331,22 +2331,26 @@ router.post("/checkout-with-payment", async (req, res) => {
       billingAddress: {
         firstName: billingAddress.firstName,
         lastName: billingAddress.lastName,
-        address: billingAddress.address,
-        apartment: billingAddress.apartment,
+        address1: billingAddress.address1,
+        address2: billingAddress.address2,
         city: billingAddress.city,
         state: billingAddress.state,
         zipCode: billingAddress.zipCode,
         country: billingAddress.country,
+        email: billingAddress.email,
+        phone: billingAddress.phone,
       },
       shippingAddress: {
         firstName: shippingAddress.firstName,
         lastName: shippingAddress.lastName,
-        address: shippingAddress.address,
-        apartment: shippingAddress.apartment,
+        address1: shippingAddress.address1,
+        address2: shippingAddress.address2,
         city: shippingAddress.city,
         state: shippingAddress.state,
         zipCode: shippingAddress.zipCode,
         country: shippingAddress.country,
+        email: shippingAddress.email,
+        phone: shippingAddress.phone,
       },
       customerData: {
         email: email,
