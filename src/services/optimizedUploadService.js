@@ -170,6 +170,7 @@ function normalizeFieldName(fieldName) {
 /**
  * Upload files organized by field names (for jewelry with multiple image types)
  * NO COMPRESSION - maintains original quality
+ * PRESERVES ORIGINAL ORDER - files are stored in the same sequence as received in payload
  * @param {Array} files - Array of multer file objects
  * @param {Object} fieldMapping - Map of field names to their types (single/multiple)
  * @param {String} containerName - Azure container name
@@ -185,7 +186,10 @@ async function uploadFilesByFieldName(files, fieldMapping, containerName, option
   } = options;
 
   const uploadedFileMap = {};
-  const uploadPromises = [];
+  
+  // Track file indices for preserving order in 'multiple' type fields
+  // Structure: { normalizedFieldName: [{ originalIndex, file }] }
+  const fileIndexMap = {};
 
   const uploadOptions = {
     compress,
@@ -199,43 +203,93 @@ async function uploadFilesByFieldName(files, fieldMapping, containerName, option
   console.log(`[uploadFilesByFieldName] Processing ${files.length} files...`);
   console.log(`[uploadFilesByFieldName] Field mapping keys:`, Object.keys(fieldMapping));
 
-  for (const file of files) {
+  // First pass: Group files by field name and track their original indices
+  let fileCounter = {};
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
     const originalFieldName = file.fieldname;
     // Normalize bracket notation to dot notation for matching
     const normalizedFieldName = normalizeFieldName(originalFieldName);
     const fieldType = fieldMapping[normalizedFieldName];
 
-    console.log(`[uploadFilesByFieldName] File: ${originalFieldName} -> Normalized: ${normalizedFieldName} -> Type: ${fieldType || 'NOT FOUND'}`);
+    console.log(`[uploadFilesByFieldName] File[${i}]: ${originalFieldName} -> Normalized: ${normalizedFieldName} -> Type: ${fieldType || 'NOT FOUND'}`);
 
     if (!fieldType) {
       console.warn(`Unknown field "${originalFieldName}" (normalized: "${normalizedFieldName}") - skipping upload`);
       continue;
     }
 
-    const promise = processAndUploadFile(file, containerName, uploadOptions)
-      .then((imageUrl) => {
-        // Use normalized field name for storing in the map
-        if (fieldType === 'single') {
-          uploadedFileMap[normalizedFieldName] = imageUrl;
-        } else if (fieldType === 'multiple') {
-          if (!uploadedFileMap[normalizedFieldName]) {
-            uploadedFileMap[normalizedFieldName] = [];
-          }
-          uploadedFileMap[normalizedFieldName].push(imageUrl);
-        }
-        console.log(`[uploadFilesByFieldName] Uploaded ${originalFieldName} -> ${imageUrl}`);
-      })
-      .catch((error) => {
-        console.error(`Failed to upload ${originalFieldName}:`, error);
+    if (fieldType === 'multiple') {
+      if (!fileIndexMap[normalizedFieldName]) {
+        fileIndexMap[normalizedFieldName] = [];
+        fileCounter[normalizedFieldName] = 0;
+      }
+      // Track the original order index within this field group
+      fileIndexMap[normalizedFieldName].push({
+        originalIndex: fileCounter[normalizedFieldName]++,
+        file: file
       });
+    } else {
+      // For 'single' type, just store directly (no ordering needed)
+      if (!fileIndexMap[normalizedFieldName]) {
+        fileIndexMap[normalizedFieldName] = [];
+      }
+      fileIndexMap[normalizedFieldName].push({
+        originalIndex: 0,
+        file: file,
+        isSingle: true
+      });
+    }
+  }
 
-    uploadPromises.push(promise);
+  // Second pass: Upload all files in parallel but track results with indices
+  const uploadPromises = [];
+
+  for (const [normalizedFieldName, fileEntries] of Object.entries(fileIndexMap)) {
+    const fieldType = fieldMapping[normalizedFieldName];
+    
+    if (fieldType === 'multiple') {
+      // Pre-initialize array with correct length to maintain order
+      uploadedFileMap[normalizedFieldName] = new Array(fileEntries.length);
+    }
+
+    for (const entry of fileEntries) {
+      const { originalIndex, file, isSingle } = entry;
+
+      const promise = processAndUploadFile(file, containerName, uploadOptions)
+        .then((imageUrl) => {
+          if (isSingle) {
+            // For single type fields
+            uploadedFileMap[normalizedFieldName] = imageUrl;
+          } else {
+            // For multiple type fields - insert at the correct index to preserve order
+            uploadedFileMap[normalizedFieldName][originalIndex] = imageUrl;
+          }
+          console.log(`[uploadFilesByFieldName] Uploaded ${file.fieldname} (index: ${originalIndex}) -> ${imageUrl}`);
+        })
+        .catch((error) => {
+          console.error(`Failed to upload ${file.fieldname}:`, error);
+          // Mark failed uploads with null to maintain array structure
+          if (!isSingle && uploadedFileMap[normalizedFieldName]) {
+            uploadedFileMap[normalizedFieldName][originalIndex] = null;
+          }
+        });
+
+      uploadPromises.push(promise);
+    }
   }
 
   // Process all uploads in parallel
   await Promise.all(uploadPromises);
 
-  console.log(`[uploadFilesByFieldName] Final uploadedFileMap:`, JSON.stringify(uploadedFileMap, null, 2));
+  // Clean up any null entries from failed uploads (optional)
+  for (const [key, value] of Object.entries(uploadedFileMap)) {
+    if (Array.isArray(value)) {
+      uploadedFileMap[key] = value.filter(url => url !== null && url !== undefined);
+    }
+  }
+
+  console.log(`[uploadFilesByFieldName] Final uploadedFileMap (order preserved):`, JSON.stringify(uploadedFileMap, null, 2));
 
   return uploadedFileMap;
 }
