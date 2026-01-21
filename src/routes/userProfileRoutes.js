@@ -308,8 +308,8 @@ router.put('/addresses', protect, async (req, res) => {
 
         if (shippingAddress) {
             updateData.shippingAddress = {
-                line1: shippingAddress.line1 || shippingAddress.address,
-                line2: shippingAddress.line2 || shippingAddress.apartment || '',
+                line1: shippingAddress.line1 || shippingAddress.address1 || shippingAddress.address,
+                line2: shippingAddress.line2 || shippingAddress.address2 || shippingAddress.apartment || '',
                 city: shippingAddress.city,
                 state: shippingAddress.state,
                 postal_code: shippingAddress.postal_code || shippingAddress.zipCode,
@@ -319,8 +319,8 @@ router.put('/addresses', protect, async (req, res) => {
 
         if (billingAddress) {
             updateData.billingAddress = {
-                line1: billingAddress.line1 || billingAddress.address,
-                line2: billingAddress.line2 || billingAddress.apartment || '',
+                line1: billingAddress.line1 || billingAddress.address1 || billingAddress.address,
+                line2: billingAddress.line2 || billingAddress.address2 || billingAddress.apartment || '',
                 city: billingAddress.city,
                 state: billingAddress.state,
                 postal_code: billingAddress.postal_code || billingAddress.zipCode,
