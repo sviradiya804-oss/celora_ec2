@@ -1491,6 +1491,11 @@ exports.find = async (req, res, next) => {
     let effectiveSortField = '_id';
     let sortDirection = sortOrder === 'asc' ? 1 : -1;
 
+    // Default to ascending order for jewelry if not specified
+    if (indexName === 'jewelry' && !query.sortOrder) {
+      sortDirection = 1;
+    }
+
     if (priceSort === 'lowToHigh') {
       effectiveSortField = priceField;
       sortDirection = 1;
