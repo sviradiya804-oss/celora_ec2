@@ -375,6 +375,54 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
     for (const itemData of itemsWithPrices) {
       const { product, calculatedPrice, quantity, selectedVariant, productId } = itemData;
       if (product) {
+        // Extract Details
+        const variant = selectedVariant || {};
+        const options = variant.selectedOptions || {};
+        const customs = variant.customizations || {};
+
+        // Ring Size
+        const ringSize = options.ringsize || customs.ringSize || null;
+
+        // Metal Type
+        let metalType = customs.metalType || options.metalType;
+        if (!metalType && options.metaldetail) {
+          // If we have an ID or object, try to use it (or it might need population)
+          metalType = typeof options.metaldetail === 'object' ? options.metaldetail.name : options.metaldetail;
+        }
+
+        // Diamond Type logic (DR/LC)
+        // Check customizations or product attributes
+        let diamondType = product.diamondType;
+        if (customs.diamondType) diamondType = customs.diamondType;
+
+        // Try to infer from centerStone if available
+        if (options.centerStone) {
+          if (options.centerStone.type) diamondType = options.centerStone.type;
+          else if (options.centerStone.name && options.centerStone.name.includes('Lab')) diamondType = 'Lab';
+          else if (options.centerStone.name && options.centerStone.name.includes('Natural')) diamondType = 'Natural';
+        }
+
+        // Determine DR/LC code if needed
+        const diamondCode = (diamondType === 'Lab' || diamondType === 'Lab Grown' || diamondType === 'LC') ? 'LC' : 'DR';
+
+        // Engraving Mapping
+        const engravingData = itemData.engravingOptions || (options.engraving ? {
+          engravingText: options.engraving.text,
+          font: options.engraving.font
+        } : null);
+
+        let engravingDetails = { hasEngraving: false };
+        if (engravingData && engravingData.engravingText) {
+          engravingDetails = {
+            hasEngraving: true,
+            engravingText: engravingData.engravingText,
+            font: engravingData.font,
+            engravingType: 'Text', // Default to Text since we only have text/font
+            engravingCost: 0,
+            engravingStatus: 'Pending'
+          };
+        }
+
         orderProducts.push({
           productId: productId,
           quantity: quantity,
@@ -392,15 +440,21 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             material: product.material,
             price: calculatedPrice,
             cadCode: product.cadCode,
-            selectedVariant: selectedVariant
-          }
+            selectedVariant: selectedVariant,
+            // New mapped fields
+            ringSize: ringSize,
+            metalType: metalType,
+            diamondType: diamondType, // Natural/Lab
+            packaging: itemData.packaging || null
+          },
+          engravingDetails: engravingDetails
         });
       }
     }
 
     const order = new Order({
       orderId: uuidv1(),
-      customer: userId || null,
+      customer: userId || cart.userId || null,
       products: orderProducts,
       total: finalTotal,
       subtotal: subtotal,

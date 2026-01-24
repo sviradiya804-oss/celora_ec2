@@ -87,14 +87,20 @@ const schemas = {
           description: { type: String },
           category: { type: String },
           material: { type: String },
+          metalType: { type: String },
+          ringSize: { type: String },
+          diamondType: { type: String },
+          packaging: { type: mongoose.Schema.Types.ObjectId, ref: 'packaging' },
           price: { type: Number },
           cadCode: { type: String },
-          images: { type: [String] }
+          images: { type: [String] },
+          selectedVariant: { type: mongoose.Schema.Types.Mixed }
         },
         // Engraving Details for this product
         engravingDetails: {
           hasEngraving: { type: Boolean, default: false },
           engravingText: { type: String }, // The actual text to be engraved
+          font: { type: String }, // Font style
           engravingType: {
             type: String,
             enum: ['Text', 'Symbol', 'Date', 'Initials', 'Custom Design']
@@ -926,18 +932,18 @@ const schemas = {
     // Engraving Options
     engravingOptions: {
 
-      engravingText: { type: String }, // Text to be engraved
+      engravingText: { type: String }, // Placeholder/Example text
 
       isEngravingAvailable: { type: Boolean, default: false },
 
-      maxCharacters: { type: Number, default: 20 }, // Maximum characters allowed
+      maxCharacters: { type: Number, default: 20 },
 
       engravingCost: {
-        baseCost: { type: Number, default: 0 }, // Base cost for engraving
-        costPerCharacter: { type: Number, default: 0 }, // Additional cost per character
-        rushOrderCost: { type: Number, default: 0 } // Extra cost for rush orders
+        baseCost: { type: Number, default: 0 },
+        costPerCharacter: { type: Number, default: 0 },
+        rushOrderCost: { type: Number, default: 0 }
       },
-      additionalDeliveryDays: { type: Number, default: 3 }, // Extra days needed for engraving
+      additionalDeliveryDays: { type: Number, default: 3 },
       engravingInstructions: { type: String }, // Special instructions for engraving
 
     },
@@ -2397,34 +2403,28 @@ const schemas = {
     ringsize: { type: String }, // e.g., 6, 7, 8
     items: [
       {
-        productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+        productId: { type: mongoose.Schema.Types.ObjectId, ref: 'jewelryModel', required: true },
         quantity: { type: Number, default: 1 },
         selectedVariant: {
           selectedOptions: {
-            shape: { type: mongoose.Schema.Types.ObjectId, ref: 'Shape' },
-            metaldetail: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalDetail' },
+            shape: { type: mongoose.Schema.Types.Mixed }, // ref: 'Shape' but allow String
+            metaldetail: { type: mongoose.Schema.Types.Mixed }, // ref: 'metaldetail' but allow String
             ringsize: { type: String },
-            centerStone: {
-              carat: { type: Number },
-              color: { type: String },
-              clarity: { type: String }
-            },
+            centerStone: { type: mongoose.Schema.Types.Mixed },
             engraving: {
               text: { type: String },
               font: { type: String },
               position: { type: String }
             }
           },
-          customizations: {
-            metalType: { type: String },
-            gemstoneUpgrade: { type: Boolean }
-          }
+          customizations: { type: mongoose.Schema.Types.Mixed }
         },
-        // Engraving options (only 2 fields as per requirements)
+        // Engraving user selection
         engravingOptions: {
           engravingText: { type: String },
           font: { type: String }
         },
+        packaging: { type: mongoose.Schema.Types.ObjectId, ref: 'packaging' },
         priceAtTime: { type: Number } // Lock-in price (historical)
       }
     ], coupon: {

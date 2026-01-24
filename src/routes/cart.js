@@ -246,7 +246,10 @@ function buildProductDescription(product, item) {
 // Add item to cart
 router.post("/add", async (req, res) => {
   try {
-    let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions } = req.body;
+    let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions, packagingId, packaging } = req.body;
+
+    // Normalize packaging ID
+    const selectedPackagingId = packagingId || packaging;
 
     // Accept both 'productId' and '_id' parameter names for flexibility
     productId = productId || _id;
@@ -390,6 +393,7 @@ router.post("/add", async (req, res) => {
         quantity,
         selectedVariant: { selectedOptions, customizations },
         engravingOptions, // Add engraving options to the new item
+        packaging: selectedPackagingId,
         priceAtTime: calculatedPrice
       });
 
