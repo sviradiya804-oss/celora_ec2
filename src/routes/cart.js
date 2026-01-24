@@ -2916,8 +2916,8 @@ router.delete("/clear", async (req, res) => {
     }
 
     // Find and clear the cart
-    const query = {};
-    if (userId) query.customer = userId;
+    const query = { isCheckedOut: false };
+    if (userId) query.userId = userId;
     if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
@@ -3001,8 +3001,8 @@ router.delete("/remove", async (req, res) => {
     }
 
     // Find the cart
-    const query = {};
-    if (userId) query.customer = userId;
+    const query = { isCheckedOut: false };
+    if (userId) query.userId = userId;
     if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
@@ -3180,8 +3180,8 @@ router.post("/cancel-pending-checkout", async (req, res) => {
     }
 
     // Find the cart
-    const query = {};
-    if (userId) query.customer = userId;
+    const query = { isCheckedOut: false };
+    if (userId) query.userId = userId;
     if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
