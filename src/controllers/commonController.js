@@ -15,6 +15,7 @@ const {
   sendRetailerVerificationEmail,
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
+const { sortJewelryImages } = require('../utils/jewelryImageHelper');
 
 
 const { countries } = require('countries-list');
@@ -308,6 +309,15 @@ exports.insert = async (req, res, next) => {
               console.log(`[Jewelry Insert] Converted ${key} to nested structure:`, current[lastKey]);
             } else {
               data[key] = value;
+            }
+          }
+
+          // Sort images by color and view before saving
+          if (data.images && typeof data.images === 'object') {
+            for (const shape in data.images) {
+              if (Array.isArray(data.images[shape])) {
+                data.images[shape] = sortJewelryImages(data.images[shape]);
+              }
             }
           }
 
@@ -1186,6 +1196,15 @@ exports.update = async (req, res, next) => {
           console.log(`[DEBUG] Set data.images.${parts[1]} to`, Array.isArray(urls) ? `[${urls.length} items]` : urls);
         } else {
           data[fieldPath] = urls;
+        }
+      }
+
+      // Step 6.5: Sort images by color and view
+      if (data.images && typeof data.images === 'object') {
+        for (const shape in data.images) {
+          if (Array.isArray(data.images[shape])) {
+            data.images[shape] = sortJewelryImages(data.images[shape]);
+          }
         }
       }
 

@@ -59,7 +59,7 @@ router.get("/status/:orderId", async (req, res) => {
 
       const progressSteps = [];
 
-      if (progress.confirmed) {
+      if (progress.confirmed && progress.confirmed.date) {
         progressSteps.push({
           step: 'confirmed',
           title: 'Order Confirmed',
@@ -70,7 +70,7 @@ router.get("/status/:orderId", async (req, res) => {
         });
       }
 
-      if (progress.manufacturing) {
+      if (progress.manufacturing && progress.manufacturing.date) {
         progressSteps.push({
           step: 'manufacturing',
           title: 'Manufacturing',
@@ -82,7 +82,7 @@ router.get("/status/:orderId", async (req, res) => {
         });
       }
 
-      if (progress.qualityAssurance) {
+      if (progress.qualityAssurance && progress.qualityAssurance.date) {
         progressSteps.push({
           step: 'qualityAssurance',
           title: 'Quality Assurance',
@@ -94,7 +94,7 @@ router.get("/status/:orderId", async (req, res) => {
         });
       }
 
-      if (progress.outForDelivery) {
+      if (progress.outForDelivery && progress.outForDelivery.date) {
         progressSteps.push({
           step: 'outForDelivery',
           title: 'Out for Delivery',
@@ -111,7 +111,7 @@ router.get("/status/:orderId", async (req, res) => {
         });
       }
 
-      if (progress.delivered) {
+      if (progress.delivered && progress.delivered.date) {
         progressSteps.push({
           step: 'delivered',
           title: 'Delivered',
@@ -308,11 +308,11 @@ router.get("/quick-status/:orderId", async (req, res) => {
     let completedSteps = 0;
     const totalSteps = 5;
 
-    if (order.progress?.confirmed) completedSteps++;
-    if (order.progress?.manufacturing) completedSteps++;
-    if (order.progress?.qualityAssurance) completedSteps++;
-    if (order.progress?.outForDelivery) completedSteps++;
-    if (order.progress?.delivered) completedSteps++;
+    if (order.progress?.confirmed?.date) completedSteps++;
+    if (order.progress?.manufacturing?.date) completedSteps++;
+    if (order.progress?.qualityAssurance?.date) completedSteps++;
+    if (order.progress?.outForDelivery?.date) completedSteps++;
+    if (order.progress?.delivered?.date) completedSteps++;
 
     res.json({
       success: true,
@@ -322,7 +322,7 @@ router.get("/quick-status/:orderId", async (req, res) => {
       progressPercentage: (completedSteps / totalSteps) * 100,
       lastUpdated: order.updatedOn,
       formattedTotal: '$' + order.total.toFixed(2),
-      isDelivered: !!order.progress?.delivered,
+      isDelivered: !!order.progress?.delivered?.date,
       estimatedDelivery: order.progress?.outForDelivery ?
         new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString() : // 3 days from now
         new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toLocaleDateString()   // 7 days from now

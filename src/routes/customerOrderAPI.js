@@ -150,7 +150,7 @@ function formatProgress(progress) {
   ];
 
   stepConfigs.forEach(config => {
-    if (progress[config.key]) {
+    if (progress[config.key] && progress[config.key].date) {
       const step = {
         step: config.key,
         title: config.title,
@@ -232,7 +232,7 @@ router.get('/', protect, async (req, res) => {
         orderDate: new Date(order.createdOn).toLocaleDateString(),
         currentStep: currentStep,
         progressPercentage: (progressSteps.length / 5) * 100,
-        isDelivered: !!order.progress?.delivered,
+        isDelivered: !!order.progress?.delivered?.date,
         canTrack: !!order.progress?.outForDelivery?.trackingId,
         // Include first product image as order thumbnail
         thumbnail: order.products?.[0]?.imageUrl || order.products?.[0]?.productDetails?.images?.[0] || null
@@ -386,7 +386,7 @@ router.get('/:orderId', protect, async (req, res) => {
       currentStep: currentStep,
       nextStep: nextStep,
       progressPercentage: (progressSteps.length / 5) * 100,
-      isDelivered: !!order.progress?.delivered,
+      isDelivered: !!order.progress?.delivered?.date,
 
       // Tracking information
       tracking: order.progress?.outForDelivery ? {
@@ -522,7 +522,7 @@ router.get('/:orderId/tracking', protect, async (req, res) => {
         state: order.shippingAddress.state,
         country: order.shippingAddress.country
       } : null,
-      isDelivered: !!order.progress?.delivered,
+      isDelivered: !!order.progress?.delivered?.date,
       deliveredDate: order.progress?.delivered?.date
     };
 

@@ -5,6 +5,7 @@ const mongoose = require("mongoose");
 const Schema = require('../models/schema.js');
 const Stripe = require("stripe");
 const jwt = require('jsonwebtoken');
+const { calculateCartSummary, calculateProductPrice } = require('../utils/cartHelper');
 require("dotenv").config();
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
@@ -25,6 +26,8 @@ const Order = mongoose.models.orderModel || mongoose.model('orderModel', orderSc
 const Coupon = mongoose.models.couponModel || mongoose.model('couponModel', couponSchema, 'coupons');
 const Product = mongoose.models.productModel || mongoose.model('productModel', productSchema, 'products');
 const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', new mongoose.Schema(Schema.jewelry), 'jewelrys');
+const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
+
 // User model - check if it exists or create from User schema file
 let User;
 try {
@@ -160,65 +163,7 @@ async function validateCouponForCart(coupon, cart, ProductModel) {
   }
 }
 
-// Helper function to calculate product price based on selected variations
-function calculateProductPrice(product, selectedOptions) {
-  let finalPrice = 0;
-
-  // 1. Try to get price from selectedOptions if provided
-  if (selectedOptions?.metaldetail) {
-    const selectedMetalId = selectedOptions.metaldetail;
-
-    // Check product.pricing.metalPricing structure (preferred)
-    if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
-      const pricingEntry = product.pricing.metalPricing.find(p => {
-        const metalId = p.metal?.id || p.metal;
-        return metalId && metalId.toString() === selectedMetalId.toString();
-      });
-
-      if (pricingEntry && pricingEntry.finalPrice) {
-        // Prefer natural price, fallback to lab
-        finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab;
-        if (finalPrice && finalPrice > 0) {
-          console.log(`Price from metalPricing: $${finalPrice} for metal: ${selectedMetalId}`);
-          return finalPrice;
-        }
-      }
-    }
-
-    // Check availableMetals array
-    if (product.availableMetals && product.availableMetals.length > 0) {
-      const selectedMetal = product.availableMetals.find(m =>
-        m.metal && m.metal.toString() === selectedMetalId.toString()
-      );
-
-      if (selectedMetal && selectedMetal.price) {
-        finalPrice = selectedMetal.price;
-        console.log(`Price from availableMetals: $${finalPrice} for metal: ${selectedMetalId}`);
-        return finalPrice;
-      }
-    }
-  }
-
-  // 2. Try first available pricing entry
-  if ((!finalPrice || finalPrice <= 0) && product.pricing && Array.isArray(product.pricing.metalPricing) && product.pricing.metalPricing.length > 0) {
-    const first = product.pricing.metalPricing[0];
-    finalPrice = first.finalPrice?.natural || first.finalPrice?.lab;
-    if (finalPrice && finalPrice > 0) {
-      console.log(`Price from first metalPricing entry: $${finalPrice}`);
-      return finalPrice;
-    }
-  }
-
-  // 3. Fallback to product.price
-  if ((!finalPrice || finalPrice <= 0) && product.price) {
-    finalPrice = product.price;
-    console.log(`Price from product.price: $${finalPrice}`);
-    return finalPrice;
-  }
-
-  console.warn(`No valid price found for product ${product._id}`);
-  return 0;
-}
+// calculateProductPrice moved to src/utils/cartHelper.js
 
 // Helper function to build detailed product description
 function buildProductDescription(product, item) {
@@ -427,54 +372,7 @@ router.post("/add", async (req, res) => {
   }
 });
 
-// Helper function to calculate cart summary
-async function calculateCartSummary(cart) {
-  let subtotal = 0;
-  let totalItems = 0; // Sum of all quantities
-
-  for (const item of cart.items) {
-    // First try to use priceAtTime if available
-    if (item.priceAtTime) {
-      subtotal += item.priceAtTime * item.quantity;
-      totalItems += item.quantity;
-    } else {
-      // Fallback to looking up product
-      const product = await Jewelry.findById(item.productId);
-      if (product) {
-        const itemPrice = product.price;
-        subtotal += itemPrice * item.quantity;
-        totalItems += item.quantity;
-      }
-    }
-  }
-
-  let discountAmount = 0;
-  if (cart.coupon && cart.coupon.code) {
-    const coupon = await Coupon.findOne({
-      couponCode: cart.coupon.code,
-      isActive: true
-    });
-
-    if (coupon) {
-      if (coupon.discountType === 'Percentage') {
-        discountAmount = (subtotal * coupon.discountValue) / 100;
-      } else if (coupon.discountType === 'Flat') {
-        discountAmount = Math.min(coupon.discountValue, subtotal);
-      }
-    }
-  }
-
-  const total = Math.max(0, subtotal - discountAmount);
-
-  return {
-    subtotal,
-    discountAmount,
-    total,
-    itemCount: cart.items.length, // Number of unique products
-    totalItems, // Total quantity of all items
-    hasItems: totalItems > 0
-  };
-}
+// calculateCartSummary moved to src/utils/cartHelper.js for global consistency.
 
 // Update quantity
 router.put("/update", async (req, res) => {
@@ -706,17 +604,12 @@ router.get("/:userId", async (req, res) => {
       });
     }
 
-    // Calculate totals
-    let subtotal = 0;
-    let totalItems = 0; // Sum of all item quantities
+    // Prepare items for response
     const validItems = [];
-
     for (const item of cart.items) {
       if (item.productId) {
         const price = item.priceAtTime || item.productId.price || 0;
         const itemTotal = price * item.quantity;
-        subtotal += itemTotal;
-        totalItems += item.quantity; // Add quantity to total count
 
         // Normalize category if it's stringified JSON
         let category = item.productId.category;
@@ -742,44 +635,21 @@ router.get("/:userId", async (req, res) => {
             material: item.productId.material,
             cadCode: item.productId.cadCode
           },
-          priceAtTime: price // Store the price at purchase time
+          priceAtTime: price
         });
       }
     }
 
-    // Calculate discount if coupon applied
-    let discountAmount = 0;
-    if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({
-        couponCode: cart.coupon.code,
-        isActive: true
-      });
-
-      if (coupon) {
-        if (coupon.discountType === 'Percentage') {
-          discountAmount = (subtotal * coupon.discountValue) / 100;
-        } else if (coupon.discountType === 'Flat') {
-          discountAmount = Math.min(coupon.discountValue, subtotal);
-        }
-      }
-    }
-
-    const total = Math.max(0, subtotal - discountAmount);
+    // Calculate totals using centralized helper
+    const summary = await calculateCartSummary(cart);
 
     res.json({
       success: true,
-      totalItems, // Total quantity at root level
+      totalItems: summary.totalItems, // Total quantity at root level
       cart: {
         ...cart.toObject(),
         items: validItems,
-        summary: {
-          subtotal,
-          discountAmount,
-          total,
-          itemCount: validItems.length, // Number of unique products
-          totalItems, // Total quantity of all items
-          hasItems: totalItems > 0
-        }
+        summary
       }
     });
   } catch (err) {
@@ -985,6 +855,9 @@ router.post("/apply-coupon", async (req, res) => {
     cart.updatedOn = new Date();
     await cart.save();
 
+    // Re-calculate summary with the new coupon applied and flat discounts
+    const summary = await calculateCartSummary(cart);
+
     res.json({
       success: true,
       message: "Coupon applied successfully",
@@ -992,13 +865,9 @@ router.post("/apply-coupon", async (req, res) => {
         code: coupon.couponCode,
         discountType: coupon.discountType,
         discountValue: coupon.discountValue,
-        discountAmount: discountAmount
+        discountAmount: summary.couponDiscountAmount
       },
-      cartSummary: {
-        subtotal: cartTotal,
-        discount: discountAmount,
-        total: cartTotal - discountAmount
-      }
+      cartSummary: summary
     });
   } catch (err) {
     console.error("Apply coupon error:", err);

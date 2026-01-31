@@ -4,6 +4,8 @@ const Stripe = require('stripe');
 const mongoose = require('mongoose');
 const Schema = require('../models/schema');
 const { v4: uuidv4 } = require('uuid');
+const { calculateCartSummary } = require('../utils/cartHelper');
+const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -14,30 +16,7 @@ const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', n
 const Product = mongoose.models.productModel || mongoose.model('productModel', new mongoose.Schema(Schema.product), 'products');
 
 // Compute cart summary (same logic as cart.js) - returns { subtotal, total, totalItems }
-async function computeCartSummary(cart) {
-  let subtotal = 0;
-  let totalItems = 0;
-
-  for (const item of cart.items) {
-    const qty = item.quantity || 1;
-    const price = item.priceAtTime || 0;
-    if (price && price > 0) {
-      subtotal += price * qty;
-      totalItems += qty;
-      continue;
-    }
-
-    // fallback: lookup product price
-    let prod = null;
-    try { prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean(); } catch (e) { /* ignore */ }
-    const p = prod?.price || 0;
-    subtotal += p * qty;
-    totalItems += qty;
-  }
-
-  const total = Math.max(0, subtotal);
-  return { subtotal, total, totalItems };
-}
+// Redundant computeCartSummary removed. Using unified src/utils/cartHelper.js instead.
 
 // Map common Stripe card error codes to friendly messages
 function mapStripeCardError(err) {
@@ -88,7 +67,7 @@ router.post('/', async (req, res) => {
     const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
     if (!cart) return res.status(404).json({ success: false, error: 'Cart not found or already checked out' });
 
-    const summary = await computeCartSummary(cart);
+    const summary = await calculateCartSummary(cart);
     if (!summary.totalItems || summary.totalItems <= 0) {
       return res.status(400).json({ success: false, error: 'Cart is empty' });
     }
@@ -174,6 +153,7 @@ router.post('/', async (req, res) => {
       customer: cart.userId || null,
       products: [],
       subtotal: summary.subtotal,
+      discount: summary.totalDiscount,
       total: summary.total,
       paymentStatus: 'paid',
       paymentDetails: {

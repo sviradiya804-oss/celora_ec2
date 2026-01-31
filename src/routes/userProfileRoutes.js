@@ -201,7 +201,7 @@ router.get('/orders', protect, async (req, res) => {
             shippingCost: order.shippingCost || 0,
             itemCount: order.items?.length || 0,
             createdOn: order.createdOn,
-            isDelivered: !!order.progress?.delivered,
+            isDelivered: !!order.progress?.delivered?.date,
             shippingAddress: order.shippingAddress ? {
                 name: `${order.shippingAddress.firstName || ''} ${order.shippingAddress.lastName || ''}`.trim(),
                 city: order.shippingAddress.city,
