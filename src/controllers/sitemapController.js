@@ -250,10 +250,19 @@ const getVisualSitemap = async (req, res) => {
       return jewelryProducts
         .filter(p => p.jewelryType === type)
         .slice(0, 10) // Limit to 10 products per category for the sitemap view
-        .map(p => ({
-          name: p.title,
-          url: `${prefix}/product-view/${p.slug}`
-        }));
+        .map(p => {
+          // Convert slug to properly formatted title
+          // e.g., "sylva-aara-diamond-earrings" => "Sylva Aara Diamond Earrings"
+          const formattedName = p.slug
+            .split('-')
+            .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+            .join(' ');
+
+          return {
+            name: formattedName,
+            url: `${prefix}/product-view/${p.slug}`
+          };
+        });
     };
 
     const sitemapData = [
