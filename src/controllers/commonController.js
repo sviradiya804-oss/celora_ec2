@@ -1666,6 +1666,13 @@ exports.find = async (req, res, next) => {
         pathType = { instance: 'String' };
       }
 
+      // Handle Boolean strings (e.g., "true", "false") for boolean fields
+      if (pathType && pathType.instance === 'Boolean' && typeof val === 'string') {
+        const lowerVal = val.toLowerCase();
+        if (lowerVal === 'true') val = true;
+        if (lowerVal === 'false') val = false;
+      }
+
       // 1. Handle Special Value Objects (Range, Array-$in) that apply to the current path
       // Range { from, to }
       if (typeof val === 'object' && val !== null && !Array.isArray(val) && (val.from || val.to)) {
@@ -1694,6 +1701,10 @@ exports.find = async (req, res, next) => {
                 return new mongoose.Types.ObjectId(v);
               }
               if (fieldType === 'Number') return Number(v) || v;
+              if (fieldType === 'Boolean' && typeof v === 'string') {
+                if (v.toLowerCase() === 'true') return true;
+                if (v.toLowerCase() === 'false') return false;
+              }
               return v;
             })
           };
@@ -1788,6 +1799,8 @@ exports.find = async (req, res, next) => {
           'width': 'averageWidth',
           'stock': 'stockQuantity',
           'onSale': 'sale.saleActive',
+          'saleactive': 'sale.saleActive',
+          'saleActive': 'sale.saleActive',
           'subType': 'subType', // Support direct ID filtering
           'subTypeModel': 'subTypeModel' // Support model type filtering
         };
