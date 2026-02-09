@@ -1500,10 +1500,10 @@ exports.find = async (req, res, next) => {
       }
 
       if (dType === 'lab') {
-        priceField = 'pricing.metalPricing.grandTotal.lab';
+        priceField = 'pricing.metalPricing.finalPrice.lab';
       } else {
         // Default to natural price
-        priceField = 'pricing.metalPricing.grandTotal.natural';
+        priceField = 'pricing.metalPricing.finalPrice.natural';
       }
     }
 
@@ -1791,6 +1791,10 @@ exports.find = async (req, res, next) => {
           'relationship': 'relationship',
           'jewelryType': 'category.value',
           'price': priceField, // Now dynamically points to natural or lab
+          'finalprice.natural': 'pricing.metalPricing.finalPrice.natural',
+          'finalprice.lab': 'pricing.metalPricing.finalPrice.lab',
+          'finalPrice.natural': 'pricing.metalPricing.finalPrice.natural',
+          'finalPrice.lab': 'pricing.metalPricing.finalPrice.lab',
           'metalColor': 'availableMetals.metalType',
           'style': 'subCategory.value',
           'id': 'jewelryId',
@@ -1905,34 +1909,21 @@ exports.find = async (req, res, next) => {
     if (indexName === 'jewelry') {
       try {
         const dType = (query.diamondType || '').toLowerCase();
-        // Determine regex for diamond color based on type
-        // DR = Natural (e.g., "White Diamond (DR)")
-        // LC = Lab Grown (e.g., "Lab White Diamond (LC)")
-        // Default to Natural (DR) if not specified or "natural"
-        const diamondColorRegex = dType === 'lab' ? /LC/ : /DR/;
+        const priceFieldAgg = dType === 'lab' ? 'pricing.metalPricing.finalPrice.lab' : 'pricing.metalPricing.finalPrice.natural';
 
         const priceAgg = await Model.aggregate([
           { $match: filterQuery },
-          // Unwind the selectedDiamonds array to process each option
-          { $unwind: { path: "$addedDiamonds.selectedDiamonds", preserveNullAndEmptyArrays: false } },
-          // Filter to keep only the relevant diamond type (Natural/DR or Lab/LC)
-          {
-            $match: {
-              "addedDiamonds.selectedDiamonds.color": { $regex: diamondColorRegex }
-            }
-          },
-          // Unwind metal pricing to get to the actual numbers
-          { $unwind: { path: "$addedDiamonds.selectedDiamonds.metalPricing", preserveNullAndEmptyArrays: false } },
+          { $unwind: "$pricing.metalPricing" },
           {
             $group: {
               _id: null,
-              min: { $min: "$addedDiamonds.selectedDiamonds.metalPricing.priceNatural" },
-              max: { $max: "$addedDiamonds.selectedDiamonds.metalPricing.priceNatural" }
+              min: { $min: `$${priceFieldAgg}` },
+              max: { $max: `$${priceFieldAgg}` }
             }
           }
         ]);
 
-        if (priceAgg.length > 0) {
+        if (priceAgg.length > 0 && priceAgg[0].min !== null) {
           priceRange = { min: priceAgg[0].min, max: priceAgg[0].max };
         }
       } catch (error) {
@@ -1940,11 +1931,19 @@ exports.find = async (req, res, next) => {
       }
     }
 
-    // Legacy price filtering
+    // Legacy price filtering - IMPROVED for jewelry array
     if ((minPrice || maxPrice) && !filterQuery[priceField]) {
-      filterQuery[priceField] = {};
-      if (minPrice) filterQuery[priceField].$gte = Number(minPrice);
-      if (maxPrice) filterQuery[priceField].$lte = Number(maxPrice);
+      if (indexName === 'jewelry' && priceField.startsWith('pricing.metalPricing.')) {
+        const innerField = priceField.replace('pricing.metalPricing.', '');
+        const range = {};
+        if (minPrice) range.$gte = Number(minPrice);
+        if (maxPrice) range.$lte = Number(maxPrice);
+        filterQuery['pricing.metalPricing'] = { $elemMatch: { [innerField]: range } };
+      } else {
+        filterQuery[priceField] = {};
+        if (minPrice) filterQuery[priceField].$gte = Number(minPrice);
+        if (maxPrice) filterQuery[priceField].$lte = Number(maxPrice);
+      }
     }
 
     // -------------------------
