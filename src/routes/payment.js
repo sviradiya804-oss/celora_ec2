@@ -10,6 +10,7 @@ const path = require('path');
 const { uploadToAzureBlob } = require('../services/azureStorageService');
 const authMiddleware = require('../middlewares/authMiddleware');
 const { checkPermission } = require('../middlewares/permissionMiddleware');
+const { calculateCartSummary } = require('../utils/cartHelper');
 
 // Custom middleware to check payment admin permissions
 const checkPaymentAdminPermission = async (req, res, next) => {
@@ -201,28 +202,9 @@ const Cart = mongoose.models.cartModel || mongoose.model('cartModel', Schema.car
 const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', Schema.jewelry, 'jewelrys');
 const Product = mongoose.models.productModel || mongoose.model('productModel', Schema.product, 'products');
 
-// Helper to compute cart total securely
-async function computeCartTotal(cart) {
-  let subtotal = 0;
-  let totalItems = 0;
+const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
 
-  for (const item of cart.items) {
-    const qty = item.quantity || 1;
-    let price = item.priceAtTime || 0;
-
-    // Optional: Re-verify price from DB if needed
-    // const prod = await Jewelry.findById(item.productId) || await Product.findById(item.productId);
-    // if (prod) price = prod.price;
-
-    if (price > 0) {
-      subtotal += price * qty;
-      totalItems += qty;
-    }
-  }
-
-  // Add tax, shipping logic here if needed
-  return Math.round(subtotal * 100); // Return in cents
-}
+// Redundant computeCartTotal removed. Using unified src/utils/cartHelper.js instead.
 
 // Create a robust PaymentIntent for Checkout (Server-side calculation)
 router.post("/create-checkout-intent", async (req, res) => {
@@ -250,8 +232,9 @@ router.post("/create-checkout-intent", async (req, res) => {
       return res.status(400).json({ error: "Cart is empty" });
     }
 
-    // 2. Calculate Amount Securely
-    const amountInCents = await computeCartTotal(cart);
+    // 2. Calculate Amount Securely (Unified Logic)
+    const summary = await calculateCartSummary(cart);
+    const amountInCents = Math.round(summary.total * 100);
 
     if (amountInCents < 50) { // Stripe minimum is usually around 50 cents
       return res.status(400).json({ error: "Order amount too low" });
@@ -285,7 +268,14 @@ router.post("/create-checkout-intent", async (req, res) => {
       clientSecret: paymentIntent.client_secret,
       amount: amountInCents / 100,
       currency: stripeCurrency,
-      cartItemCount: cart.items.length
+      cartItemCount: cart.items.length,
+      summary: {
+        subtotal: summary.subtotal,
+        flatDiscountAmount: summary.flatDiscountAmount,
+        couponDiscountAmount: summary.couponDiscountAmount,
+        totalDiscount: summary.totalDiscount,
+        total: summary.total
+      }
     });
 
   } catch (error) {

@@ -15,6 +15,7 @@ const {
   sendRetailerVerificationEmail,
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
+const { sortJewelryImages } = require('../utils/jewelryImageHelper');
 
 
 const { countries } = require('countries-list');
@@ -308,6 +309,15 @@ exports.insert = async (req, res, next) => {
               console.log(`[Jewelry Insert] Converted ${key} to nested structure:`, current[lastKey]);
             } else {
               data[key] = value;
+            }
+          }
+
+          // Sort images by color and view before saving
+          if (data.images && typeof data.images === 'object') {
+            for (const shape in data.images) {
+              if (Array.isArray(data.images[shape])) {
+                data.images[shape] = sortJewelryImages(data.images[shape]);
+              }
             }
           }
 
@@ -1189,6 +1199,15 @@ exports.update = async (req, res, next) => {
         }
       }
 
+      // Step 6.5: Sort images by color and view
+      if (data.images && typeof data.images === 'object') {
+        for (const shape in data.images) {
+          if (Array.isArray(data.images[shape])) {
+            data.images[shape] = sortJewelryImages(data.images[shape]);
+          }
+        }
+      }
+
       // Step 6: Clean up bracket notation keys from data to prevent conflicts
       for (const key of Object.keys(data)) {
         if (key.startsWith('images[')) {
@@ -1481,10 +1500,10 @@ exports.find = async (req, res, next) => {
       }
 
       if (dType === 'lab') {
-        priceField = 'pricing.metalPricing.grandTotal.lab';
+        priceField = 'pricing.metalPricing.finalPrice.lab';
       } else {
         // Default to natural price
-        priceField = 'pricing.metalPricing.grandTotal.natural';
+        priceField = 'pricing.metalPricing.finalPrice.natural';
       }
     }
 
@@ -1647,6 +1666,13 @@ exports.find = async (req, res, next) => {
         pathType = { instance: 'String' };
       }
 
+      // Handle Boolean strings (e.g., "true", "false") for boolean fields
+      if (pathType && pathType.instance === 'Boolean' && typeof val === 'string') {
+        const lowerVal = val.toLowerCase();
+        if (lowerVal === 'true') val = true;
+        if (lowerVal === 'false') val = false;
+      }
+
       // 1. Handle Special Value Objects (Range, Array-$in) that apply to the current path
       // Range { from, to }
       if (typeof val === 'object' && val !== null && !Array.isArray(val) && (val.from || val.to)) {
@@ -1675,6 +1701,10 @@ exports.find = async (req, res, next) => {
                 return new mongoose.Types.ObjectId(v);
               }
               if (fieldType === 'Number') return Number(v) || v;
+              if (fieldType === 'Boolean' && typeof v === 'string') {
+                if (v.toLowerCase() === 'true') return true;
+                if (v.toLowerCase() === 'false') return false;
+              }
               return v;
             })
           };
@@ -1761,6 +1791,10 @@ exports.find = async (req, res, next) => {
           'relationship': 'relationship',
           'jewelryType': 'category.value',
           'price': priceField, // Now dynamically points to natural or lab
+          'finalprice.natural': 'pricing.metalPricing.finalPrice.natural',
+          'finalprice.lab': 'pricing.metalPricing.finalPrice.lab',
+          'finalPrice.natural': 'pricing.metalPricing.finalPrice.natural',
+          'finalPrice.lab': 'pricing.metalPricing.finalPrice.lab',
           'metalColor': 'availableMetals.metalType',
           'style': 'subCategory.value',
           'id': 'jewelryId',
@@ -1769,6 +1803,8 @@ exports.find = async (req, res, next) => {
           'width': 'averageWidth',
           'stock': 'stockQuantity',
           'onSale': 'sale.saleActive',
+          'saleactive': 'sale.saleActive',
+          'saleActive': 'sale.saleActive',
           'subType': 'subType', // Support direct ID filtering
           'subTypeModel': 'subTypeModel' // Support model type filtering
         };
@@ -1873,34 +1909,21 @@ exports.find = async (req, res, next) => {
     if (indexName === 'jewelry') {
       try {
         const dType = (query.diamondType || '').toLowerCase();
-        // Determine regex for diamond color based on type
-        // DR = Natural (e.g., "White Diamond (DR)")
-        // LC = Lab Grown (e.g., "Lab White Diamond (LC)")
-        // Default to Natural (DR) if not specified or "natural"
-        const diamondColorRegex = dType === 'lab' ? /LC/ : /DR/;
+        const priceFieldAgg = dType === 'lab' ? 'pricing.metalPricing.finalPrice.lab' : 'pricing.metalPricing.finalPrice.natural';
 
         const priceAgg = await Model.aggregate([
           { $match: filterQuery },
-          // Unwind the selectedDiamonds array to process each option
-          { $unwind: { path: "$addedDiamonds.selectedDiamonds", preserveNullAndEmptyArrays: false } },
-          // Filter to keep only the relevant diamond type (Natural/DR or Lab/LC)
-          {
-            $match: {
-              "addedDiamonds.selectedDiamonds.color": { $regex: diamondColorRegex }
-            }
-          },
-          // Unwind metal pricing to get to the actual numbers
-          { $unwind: { path: "$addedDiamonds.selectedDiamonds.metalPricing", preserveNullAndEmptyArrays: false } },
+          { $unwind: "$pricing.metalPricing" },
           {
             $group: {
               _id: null,
-              min: { $min: "$addedDiamonds.selectedDiamonds.metalPricing.priceNatural" },
-              max: { $max: "$addedDiamonds.selectedDiamonds.metalPricing.priceNatural" }
+              min: { $min: `$${priceFieldAgg}` },
+              max: { $max: `$${priceFieldAgg}` }
             }
           }
         ]);
 
-        if (priceAgg.length > 0) {
+        if (priceAgg.length > 0 && priceAgg[0].min !== null) {
           priceRange = { min: priceAgg[0].min, max: priceAgg[0].max };
         }
       } catch (error) {
@@ -1908,11 +1931,19 @@ exports.find = async (req, res, next) => {
       }
     }
 
-    // Legacy price filtering
+    // Legacy price filtering - IMPROVED for jewelry array
     if ((minPrice || maxPrice) && !filterQuery[priceField]) {
-      filterQuery[priceField] = {};
-      if (minPrice) filterQuery[priceField].$gte = Number(minPrice);
-      if (maxPrice) filterQuery[priceField].$lte = Number(maxPrice);
+      if (indexName === 'jewelry' && priceField.startsWith('pricing.metalPricing.')) {
+        const innerField = priceField.replace('pricing.metalPricing.', '');
+        const range = {};
+        if (minPrice) range.$gte = Number(minPrice);
+        if (maxPrice) range.$lte = Number(maxPrice);
+        filterQuery['pricing.metalPricing'] = { $elemMatch: { [innerField]: range } };
+      } else {
+        filterQuery[priceField] = {};
+        if (minPrice) filterQuery[priceField].$gte = Number(minPrice);
+        if (maxPrice) filterQuery[priceField].$lte = Number(maxPrice);
+      }
     }
 
     // -------------------------

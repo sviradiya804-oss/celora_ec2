@@ -4,6 +4,7 @@ const Stripe = require('stripe');
 const mongoose = require('mongoose');
 const Schema = require('../models/schema');
 const { v4: uuidv4, v1: uuidv1 } = require('uuid');
+const { calculateCartSummary, calculateProductPrice } = require('../utils/cartHelper');
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -16,6 +17,7 @@ const Order = mongoose.models.orderModel || mongoose.model('orderModel', Schema.
 const Cart = mongoose.models.cartModel || mongoose.model('cartModel', new mongoose.Schema(Schema.cart), 'carts');
 const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', new mongoose.Schema(Schema.jewelry), 'jewelrys');
 const Coupon = mongoose.models.couponModel || mongoose.model('couponModel', new mongoose.Schema(Schema.coupon), 'coupons');
+const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
 
 // User model
 let User;
@@ -71,45 +73,14 @@ function normalizeImages(imgs) {
   return [];
 }
 
-// Helper: compute cart total (similar to cart.js logic)
+// Helper: compute cart total with discounts (centralized logic)
+// wrapper for compatibility with rest of file
 async function computeCartTotal(cart) {
-  let subtotal = 0;
-  const itemsWithPrices = [];
-
-  for (const item of cart.items) {
-    const product = await Jewelry.findById(item.productId);
-    if (!product) continue;
-
-    // Calculate price based on variant or base price
-    let finalPrice = item.priceAtTime || product.price || 0;
-
-    // Try variant-specific pricing
-    const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
-    if (selectedMetalId && product.pricing?.metalPricing) {
-      const pricingEntry = product.pricing.metalPricing.find(p => {
-        const metalId = p.metal?.id || p.metal;
-        return metalId && metalId.toString() === selectedMetalId.toString();
-      });
-      if (pricingEntry?.finalPrice) {
-        // Only override if the item doesn't have a specific stored price (e.g. for custom configs)
-        // or if the stored price is 0
-        if (!item.priceAtTime || item.priceAtTime <= 0) {
-          finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab || finalPrice;
-        }
-      }
-    }
-
-    const itemTotal = finalPrice * item.quantity;
-    subtotal += itemTotal;
-
-    itemsWithPrices.push({
-      ...item.toObject ? item.toObject() : item,
-      calculatedPrice: finalPrice,
-      product
-    });
-  }
-
-  return { subtotal, itemsWithPrices };
+  const summary = await calculateCartSummary(cart);
+  return {
+    ...summary,
+    itemsWithPrices: summary.itemsWithDetails
+  };
 }
 
 // ============================================================
@@ -258,33 +229,16 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       customer = await User.findById(userId);
     }
 
-    // Compute cart totals
-    const { subtotal, itemsWithPrices } = await computeCartTotal(cart);
+    // Compute cart totals (now includes auto flat discounts and coupons)
+    const cartAnalysis = await computeCartTotal(cart);
+    const { subtotal, flatDiscountAmount, couponDiscountAmount, total: finalAmountUSD, itemsWithPrices } = cartAnalysis;
 
     const models = require('../models');
     const Exchangerate = models.Exchangerate;
 
-    // ...
-
-    // Apply coupon discount if present
-    let discountAmount = 0;
-    let finalTotal = subtotal;
-
-    if (cart.coupon?.code) {
-      const coupon = await Coupon.findOne({
-        couponCode: cart.coupon.code,
-        isActive: true
-      });
-
-      if (coupon) {
-        if (coupon.discountType === 'Percentage') {
-          discountAmount = (subtotal * coupon.discountValue) / 100;
-        } else if (coupon.discountType === 'Flat') {
-          discountAmount = Math.min(coupon.discountValue, subtotal);
-        }
-        finalTotal = subtotal - discountAmount;
-      }
-    }
+    // Apply currency conversion to the FINAL amount calculated by computeCartTotal
+    let finalTotal = finalAmountUSD;
+    let discountAmount = flatDiscountAmount + couponDiscountAmount;
 
     // --- Currency Conversion Logic ---
     let convertedTotal = finalTotal;
@@ -357,6 +311,8 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             resumeUrl: resumeUrl,
             orderSummary: {
               subtotal,
+              flatDiscountAmount,
+              couponDiscountAmount,
               discount: discountAmount,
               total: finalTotal,
               itemCount: cart.items.length,
@@ -529,6 +485,8 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       resumeUrl: resumeUrl,
       orderSummary: {
         subtotal,
+        flatDiscountAmount,
+        couponDiscountAmount,
         discount: discountAmount,
         total: finalTotal,
         itemCount: cart.items.length,

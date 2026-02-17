@@ -89,7 +89,7 @@ function formatProgress(progress) {
   ];
 
   stepConfigs.forEach(config => {
-    if (progress[config.key]) {
+    if (progress[config.key] && progress[config.key].date) {
       const step = {
         step: config.key,
         title: config.title,
@@ -314,7 +314,7 @@ router.post('/track-order', async (req, res) => {
       currentStep: currentStep,
       nextStep: nextStep,
       progressPercentage: (progressSteps.length / 5) * 100,
-      isDelivered: !!order.progress?.delivered,
+      isDelivered: !!order.progress?.delivered?.date,
 
       // Tracking information
       // Tracking information
@@ -389,11 +389,11 @@ router.get('/track-order/:orderId', async (req, res) => {
     let completedSteps = 0;
     const totalSteps = 5;
 
-    if (order.progress?.confirmed) completedSteps++;
-    if (order.progress?.manufacturing) completedSteps++;
-    if (order.progress?.qualityAssurance) completedSteps++;
-    if (order.progress?.outForDelivery) completedSteps++;
-    if (order.progress?.delivered) completedSteps++;
+    if (order.progress?.confirmed?.date) completedSteps++;
+    if (order.progress?.manufacturing?.date) completedSteps++;
+    if (order.progress?.qualityAssurance?.date) completedSteps++;
+    if (order.progress?.outForDelivery?.date) completedSteps++;
+    if (order.progress?.delivered?.date) completedSteps++;
 
     // Get current status message
     let statusMessage = '';
@@ -435,7 +435,7 @@ router.get('/track-order/:orderId', async (req, res) => {
           day: 'numeric',
           year: 'numeric'
         }),
-        isDelivered: !!order.progress?.delivered,
+        isDelivered: !!order.progress?.delivered?.date,
         hasTracking: !!order.progress?.outForDelivery?.trackingId,
         message: 'For complete tracking details, please verify with your email address'
       }
