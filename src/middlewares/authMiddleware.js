@@ -3,6 +3,7 @@ const User = require('../models/User');
 const mongoose = require('mongoose');
 const Role = require('../models/Role');
 const { isPublicResource } = require('../config/permissionGroups');
+const redisClient = require('../utils/redis');
 
 // HTTP method to action mapping
 const methodToActionMap = {
@@ -37,6 +38,12 @@ exports.protect = async (req, res, next) => {
     }
 
     if (token) {
+      // Check if token is blacklisted
+      const isBlacklisted = await redisClient.get(token);
+      if (isBlacklisted) {
+        return res.status(401).json({ message: 'Unauthorized: Invalid token (logged out)' });
+      }
+
       // Validate token and attach user
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       req.user = await User.findById(decoded.id).populate('role').select('-password');
