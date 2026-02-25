@@ -211,7 +211,7 @@ const getSitemapStats = async (req, res) => {
  */
 const getVisualSitemap = async (req, res) => {
   try {
-    const fetchModelData = async (modelName, schemaKey, collectionName, query = { isActive: true, isDeleted: false }) => {
+    const fetchModelData = async (modelName, schemaKey, collectionName, query = { isDeleted: { $ne: true } }) => {
       const Model = mongoose.models[modelName] || mongoose.model(modelName, Schema[schemaKey], collectionName);
       return Model.find(query).sort({ sequence: 1 }).lean();
     };
@@ -246,9 +246,10 @@ const getVisualSitemap = async (req, res) => {
     });
 
     // Helper to get products by type
-    const getProductsByType = (type, prefix) => {
+    const getProductsByType = (typeOrTypes, prefix) => {
+      const types = Array.isArray(typeOrTypes) ? typeOrTypes : [typeOrTypes];
       return jewelryProducts
-        .filter(p => p.jewelryType === type)
+        .filter(p => types.includes(p.jewelryType))
         .slice(0, 10) // Limit to 10 products per category for the sitemap view
         .map(p => {
           // Convert slug to properly formatted title
@@ -282,7 +283,7 @@ const getVisualSitemap = async (req, res) => {
           },
           {
             subtitle: "Products",
-            links: getProductsByType('Engagement Ring', '/engagement-ring')
+            links: getProductsByType(['Engagement Ring', 'Engagement Rings'], '/engagement-ring')
           }
         ]
       },
@@ -302,7 +303,7 @@ const getVisualSitemap = async (req, res) => {
           },
           {
             subtitle: "Products",
-            links: getProductsByType('Wedding Ring', '/wedding-bands')
+            links: getProductsByType(['Wedding Ring', 'Wedding Bands', 'Wedding Band'], '/wedding-bands')
           }
         ]
       },
@@ -322,7 +323,7 @@ const getVisualSitemap = async (req, res) => {
           },
           {
             subtitle: "Products",
-            links: getProductsByType('Earrings', '/diamond-earring')
+            links: getProductsByType(['Earrings', 'Earring'], '/diamond-earring')
           }
         ]
       },
@@ -342,7 +343,7 @@ const getVisualSitemap = async (req, res) => {
           },
           {
             subtitle: "Products",
-            links: getProductsByType('Bracelet', '/bracelets')
+            links: getProductsByType(['Bracelet', 'Bracelets'], '/bracelets')
           }
         ]
       },
@@ -362,7 +363,7 @@ const getVisualSitemap = async (req, res) => {
           },
           {
             subtitle: "Products",
-            links: getProductsByType('Necklace', '/necklace')
+            links: getProductsByType(['Necklace', 'Necklaces'], '')
           }
         ]
       },
@@ -382,7 +383,7 @@ const getVisualSitemap = async (req, res) => {
           },
           {
             subtitle: "Products",
-            links: getProductsByType('Pendant', '/pendants')
+            links: getProductsByType(['Pendant', 'Pendants'], '/pendants')
           }
         ]
       },
@@ -391,20 +392,20 @@ const getVisualSitemap = async (req, res) => {
         columns: [
           {
             subtitle: "Shop By Relationship",
-            links: relations.map(r => formatLink(r.name, '/gifting/relationship'))
+            links: relations.map(r => formatLink(r.name, ''))
           },
           {
             subtitle: "Shop By Occasion",
-            links: occasions.map(o => formatLink(o.name, '/gifting/occasion'))
+            links: occasions.map(o => formatLink(o.name, ''))
           },
           {
             subtitle: "Shop By Category",
             links: [
-              { name: "Rings", url: "/gifting/rings" },
-              { name: "Earrings", url: "/gifting/earrings" },
-              { name: "Bracelets", url: "/gifting/bracelets" },
-              { name: "Necklaces", url: "/gifting/necklaces" },
-              { name: "Pendants", url: "/gifting/pendants" }
+              { name: "Rings", url: "/rings" },
+              { name: "Earrings", url: "/earrings" },
+              { name: "Bracelets", url: "/bracelets" },
+              { name: "Necklaces", url: "/necklaces" },
+              { name: "Pendants", url: "/pendants" }
             ]
           },
           {

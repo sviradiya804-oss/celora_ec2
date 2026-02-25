@@ -16,6 +16,7 @@ const {
   sendRetailerCouponEmail
 } = require('../utils/emailService'); // Import email functions
 const { sortJewelryImages } = require('../utils/jewelryImageHelper');
+const { invalidateCache } = require('../middlewares/cacheMiddleware');
 
 
 const { countries } = require('countries-list');
@@ -1364,6 +1365,9 @@ exports.update = async (req, res, next) => {
       }
     }
 
+    // Invalidate API Cache since an item was updated
+    await invalidateCache();
+
     res.status(200).json(updatedData);
   } catch (err) {
     next(new ApiError(err.statusCode || 500, err.message));
@@ -1499,12 +1503,22 @@ exports.find = async (req, res, next) => {
         }
       }
 
-      if (dType === 'lab') {
-        priceField = 'pricing.metalPricing.finalPrice.lab';
+      // Detect if this is an engagement ring category
+      const categoryVal = (restFilters.category || query.category || '').toString().toLowerCase();
+      const isEngagement = ['ring', 'rings', 'engagement ring', 'engagement rings'].includes(categoryVal);
+
+      // Engagement rings → use finalPrice (setting-only price, no center diamond)
+      // Other jewelry → use grandTotal (complete price including diamonds, shipping, etc.)
+      if (isEngagement) {
+        priceField = dType === 'lab'
+          ? 'pricing.metalPricing.finalPrice.lab'
+          : 'pricing.metalPricing.finalPrice.natural';
       } else {
-        // Default to natural price
-        priceField = 'pricing.metalPricing.finalPrice.natural';
+        priceField = dType === 'lab'
+          ? 'addedDiamonds.selectedDiamonds.metalPricing.priceLab'
+          : 'addedDiamonds.selectedDiamonds.metalPricing.priceNatural';
       }
+      console.log(`[Price] Category: "${categoryVal}", isEngagement: ${isEngagement}, priceField: ${priceField}`);
     }
 
     let effectiveSortField = '_id';
@@ -1790,11 +1804,15 @@ exports.find = async (req, res, next) => {
           'relation': 'relationship',
           'relationship': 'relationship',
           'jewelryType': 'category.value',
-          'price': priceField, // Now dynamically points to natural or lab
+          'price': priceField, // Dynamically points to finalPrice (engagement) or grandTotal (others)
           'finalprice.natural': 'pricing.metalPricing.finalPrice.natural',
           'finalprice.lab': 'pricing.metalPricing.finalPrice.lab',
           'finalPrice.natural': 'pricing.metalPricing.finalPrice.natural',
           'finalPrice.lab': 'pricing.metalPricing.finalPrice.lab',
+          'grandtotal.natural': 'addedDiamonds.selectedDiamonds.metalPricing.priceNatural',
+          'grandtotal.lab': 'addedDiamonds.selectedDiamonds.metalPricing.priceLab',
+          'grandTotal.natural': 'addedDiamonds.selectedDiamonds.metalPricing.priceNatural',
+          'grandTotal.lab': 'addedDiamonds.selectedDiamonds.metalPricing.priceLab',
           'metalColor': 'availableMetals.metalType',
           'style': 'subCategory.value',
           'id': 'jewelryId',
@@ -1908,12 +1926,23 @@ exports.find = async (req, res, next) => {
     let priceRange = null;
     if (indexName === 'jewelry') {
       try {
-        const dType = (query.diamondType || '').toLowerCase();
-        const priceFieldAgg = dType === 'lab' ? 'pricing.metalPricing.finalPrice.lab' : 'pricing.metalPricing.finalPrice.natural';
+        // Reuse the same priceField: finalPrice for engagement, grandTotal for others
+        const priceFieldAgg = priceField;
+        console.log(`[Price Range Agg] Using priceFieldAgg: ${priceFieldAgg}`);
+
+        // Set up distinct unwind paths since arrays are nested differently
+        const unwindPaths = [];
+        if (priceFieldAgg.includes('addedDiamonds')) {
+          unwindPaths.push({ $unwind: "$addedDiamonds.selectedDiamonds" });
+          unwindPaths.push({ $unwind: "$addedDiamonds.selectedDiamonds.metalPricing" });
+        } else {
+          unwindPaths.push({ $unwind: "$pricing.metalPricing" });
+        }
 
         const priceAgg = await Model.aggregate([
           { $match: filterQuery },
-          { $unwind: "$pricing.metalPricing" },
+          ...unwindPaths,
+          { $match: { [`${priceFieldAgg}`]: { $gt: 0 } } }, // Exclude zero/uncomputed prices
           {
             $group: {
               _id: null,
@@ -1933,12 +1962,32 @@ exports.find = async (req, res, next) => {
 
     // Legacy price filtering - IMPROVED for jewelry array
     if ((minPrice || maxPrice) && !filterQuery[priceField]) {
-      if (indexName === 'jewelry' && priceField.startsWith('pricing.metalPricing.')) {
-        const innerField = priceField.replace('pricing.metalPricing.', '');
+      if (indexName === 'jewelry' && (priceField.startsWith('pricing.') || priceField.startsWith('addedDiamonds.'))) {
         const range = {};
-        if (minPrice) range.$gte = Number(minPrice);
+        // Always exclude zero/uncomputed prices
+        if (minPrice) {
+          range.$gte = Number(minPrice);
+        } else {
+          range.$gt = 0;
+        }
         if (maxPrice) range.$lte = Number(maxPrice);
-        filterQuery['pricing.metalPricing'] = { $elemMatch: { [innerField]: range } };
+
+        // Find which base array to elemMatch over
+        if (priceField.includes('addedDiamonds')) {
+          filterQuery['addedDiamonds.selectedDiamonds'] = {
+            $elemMatch: {
+              metalPricing: {
+                $elemMatch: {
+                  [priceField.endsWith('Lab') ? 'priceLab' : 'priceNatural']: range
+                }
+              }
+            }
+          };
+        } else {
+          const innerField = priceField.replace('pricing.metalPricing.', '');
+          filterQuery['pricing.metalPricing'] = { $elemMatch: { [innerField]: range } };
+        }
+        console.log('[Price Filter] Applied $elemMatch dynamically on range:', JSON.stringify(range));
       } else {
         filterQuery[priceField] = {};
         if (minPrice) filterQuery[priceField].$gte = Number(minPrice);
@@ -2053,6 +2102,8 @@ exports.remove = async (req, res, next) => {
         }
       }
 
+      await invalidateCache();
+
       return res.status(200).json({
         message: 'Blog and all associated images deleted successfully.',
         id
@@ -2134,6 +2185,9 @@ exports.remove = async (req, res, next) => {
 
       // await session.commitTransaction();
       // session.endSession();
+
+      // Invalidate Cache after successful deletion
+      await invalidateCache();
 
       res.status(200).json({
         message: 'Document and associated media deleted successfully.',
