@@ -52,10 +52,10 @@ nginx.conf
 logs/
 # Ignore secrets
 # src/config/service-account-key.json
-
 # Test Files
 test-admin-credentials.txt
 verify_logout_invalidation.js
 create-test-admin.js
 test_output.txt
 temp_verify_draft.js
+local-backup/*
