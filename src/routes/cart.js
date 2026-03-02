@@ -417,45 +417,144 @@ router.put("/update", async (req, res) => {
   }
 });
 
-// Remove item from cart
-router.delete("/remove/:productId", async (req, res) => {
+// Clear entire cart - DELETE /api/cart/clear
+router.delete("/clear", async (req, res) => {
   try {
     const { sessionId, userId } = req.body;
-    const productId = req.params.productId;
 
-    if (!sessionId || !userId) {
-      return res.status(400).json({ error: "SessionId and userId are required" });
+    if (!sessionId && !userId) {
+      return res.status(400).json({ error: "SessionId or userId is required" });
     }
 
-    if (!productId) {
-      return res.status(400).json({ error: "ProductId is required" });
+    const query = { isCheckedOut: false };
+    if (userId) query.userId = userId;
+    else if (sessionId) query.sessionId = sessionId;
+
+    const cart = await Cart.findOne(query);
+    if (!cart) return res.status(404).json({ error: "Cart not found" });
+
+    // Check if cart has a pending checkout session
+    if (cart.pendingCheckoutSessionId) {
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+      if (diffMinutes < 10) {
+        return res.status(400).json({
+          error: "Cart is currently in checkout. Please complete or cancel your current checkout before making changes.",
+          pendingCheckout: true,
+          checkoutSessionId: cart.pendingCheckoutSessionId,
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      }
+      cart.pendingCheckoutSessionId = undefined;
     }
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
-    if (!cart) {
-      return res.status(404).json({ error: "Cart not found" });
+    cart.items = [];
+    cart.coupon = undefined;
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    res.json({ success: true, message: "Cart cleared successfully", cart });
+  } catch (err) {
+    console.error("Clear cart error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Remove item from cart (Legacy POST /api/cart/remove)
+router.post("/remove", async (req, res) => {
+  try {
+    const { sessionId, userId, productId } = req.body;
+    if (!productId) return res.status(400).json({ error: "ProductId is required" });
+
+    const query = { isCheckedOut: false };
+    if (userId) query.userId = userId;
+    else if (sessionId) query.sessionId = sessionId;
+
+    const cart = await Cart.findOne(query);
+    if (!cart) return res.status(404).json({ error: "Cart not found" });
+
+    // Checkout safety
+    if (cart.pendingCheckoutSessionId) {
+      const lastUpdated = cart.updatedOn || new Date();
+      if ((Date.now() - lastUpdated.getTime()) / (1000 * 60) < 10) {
+        return res.status(400).json({ error: "Cart is in checkout" });
+      }
+      cart.pendingCheckoutSessionId = undefined;
     }
 
-    // Find and remove the item
-    const itemIndex = cart.items.findIndex(item => item.productId.toString() === productId);
+    const itemIndex = cart.items.findIndex(item =>
+      item._id.toString() === productId || item.productId.toString() === productId
+    );
 
-    if (itemIndex === -1) {
-      return res.status(404).json({ error: "Item not found in cart" });
-    }
+    if (itemIndex === -1) return res.status(404).json({ error: "Item not found" });
 
-    // Remove the item
     cart.items.splice(itemIndex, 1);
     cart.updatedOn = new Date();
     await cart.save();
 
+    const summary = await calculateCartSummary(cart);
+    res.json({ success: true, message: "Item removed", cart: { ...cart.toObject(), summary } });
+  } catch (err) {
+    console.error("Remove POST error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Remove item from cart - Specific handler for /api/cart/:productId
+router.delete("/:productId", async (req, res) => {
+  try {
+    const productId = req.params.productId;
+    const { sessionId, userId: bodyUserId } = req.body;
+    let userId = bodyUserId;
+
+    // Support extracting userId from auth header if available
+    if (!userId && req.headers.authorization) {
+      try {
+        const token = req.headers.authorization.split(' ')[1];
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        userId = decoded.id;
+      } catch (e) { }
+    }
+
+    const query = { isCheckedOut: false };
+    if (userId) query.userId = userId;
+    else if (sessionId) query.sessionId = sessionId;
+    else return res.status(400).json({ error: "User identity (userId or sessionId) required" });
+
+    const cart = await Cart.findOne(query);
+    if (!cart) return res.status(404).json({ error: "Cart not found" });
+
+    // Checkout safety
+    if (cart.pendingCheckoutSessionId) {
+      const lastUpdated = cart.updatedOn || new Date();
+      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+      if (diffMinutes < 10) {
+        return res.status(400).json({
+          error: "Cart is in checkout. Cannot modify.",
+          remainingMinutes: Math.ceil(10 - diffMinutes)
+        });
+      }
+      cart.pendingCheckoutSessionId = undefined;
+    }
+
+    const itemIndex = cart.items.findIndex(item =>
+      item._id.toString() === productId || item.productId.toString() === productId
+    );
+
+    if (itemIndex === -1) return res.status(404).json({ error: "Item not found in cart" });
+
+    cart.items.splice(itemIndex, 1);
+    cart.updatedOn = new Date();
+    await cart.save();
+
+    const summary = await calculateCartSummary(cart);
     res.json({
       success: true,
-      message: "Item removed from cart",
-      cart,
-      removedProductId: productId
+      message: "Item removed successfully",
+      cart: { ...cart.toObject(), summary }
     });
   } catch (err) {
-    console.error("Remove from cart error:", err);
+    console.error("Remove DELETE error:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -2775,222 +2874,7 @@ router.get("/debug/products", async (req, res) => {
     res.status(500).json({ error: "Internal server error" });
   }
 });
-
-// Clear cart API
-router.delete("/clear", async (req, res) => {
-  try {
-    const { sessionId, userId } = req.body;
-
-    if (!sessionId && !userId) {
-      return res.status(400).json({
-        success: false,
-        message: "Session ID or User ID is required"
-      });
-    }
-
-    // Find and clear the cart
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    if (sessionId) query.sessionId = sessionId;
-
-    const cart = await Cart.findOne(query);
-
-    if (!cart) {
-      return res.status(404).json({
-        success: false,
-        message: "Cart not found"
-      });
-    }
-
-    // Check if cart has a pending checkout session
-    if (cart.pendingCheckoutSessionId) {
-      const lastUpdated = cart.updatedOn || new Date();
-      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
-
-      if (diffMinutes < 10) {
-        return res.status(400).json({
-          success: false,
-          message: "Cart is currently in checkout. Please complete or cancel your current checkout before clearing cart.",
-          pendingCheckout: true,
-          checkoutSessionId: cart.pendingCheckoutSessionId,
-          remainingMinutes: Math.ceil(10 - diffMinutes)
-        });
-      } else {
-        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId}`);
-        cart.pendingCheckoutSessionId = undefined;
-      }
-    }
-
-
-    // Clear all items from cart
-    cart.items = [];
-    cart.subtotal = 0;
-    cart.total = 0;
-    cart.discount = 0;
-    cart.coupon = null;
-    cart.updatedAt = new Date();
-
-    await cart.save();
-
-    res.json({
-      success: true,
-      message: "Cart cleared successfully",
-      cart: {
-        items: [],
-        subtotal: 0,
-        total: 0,
-        discount: 0,
-        itemCount: 0
-      }
-    });
-
-  } catch (err) {
-    console.error("Clear cart error:", err);
-    res.status(500).json({
-      success: false,
-      message: "Failed to clear cart",
-      error: err.message
-    });
-  }
-});
-
-// Remove specific product from cart API
-router.delete("/remove", async (req, res) => {
-  try {
-    const { sessionId, userId, productId, selectedVariant } = req.body;
-
-    if (!sessionId && !userId) {
-      return res.status(400).json({
-        success: false,
-        message: "Session ID or User ID is required"
-      });
-    }
-
-    if (!productId) {
-      return res.status(400).json({
-        success: false,
-        message: "Product ID is required"
-      });
-    }
-
-    // Find the cart
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    if (sessionId) query.sessionId = sessionId;
-
-    const cart = await Cart.findOne(query);
-
-    if (!cart) {
-      return res.status(404).json({
-        success: false,
-        message: "Cart not found"
-      });
-    }
-
-    // Check if cart has a pending checkout session
-    if (cart.pendingCheckoutSessionId) {
-      const lastUpdated = cart.updatedOn || new Date();
-      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
-
-      if (diffMinutes < 10) {
-        return res.status(400).json({
-          success: false,
-          message: "Cart is currently in checkout. Please complete or cancel your current checkout before removing items.",
-          pendingCheckout: true,
-          checkoutSessionId: cart.pendingCheckoutSessionId,
-          remainingMinutes: Math.ceil(10 - diffMinutes)
-        });
-      } else {
-        console.log(`Clearing expired checkout session ${cart.pendingCheckoutSessionId}`);
-        cart.pendingCheckoutSessionId = undefined;
-      }
-    }
-
-
-    // Find the item to remove
-    const itemIndex = cart.items.findIndex(item => {
-      const productMatch = item.productId.toString() === productId;
-      const variantMatch = selectedVariant ? item.selectedVariant === selectedVariant : true;
-      return productMatch && variantMatch;
-    });
-
-    if (itemIndex === -1) {
-      return res.status(404).json({
-        success: false,
-        message: "Product not found in cart"
-      });
-    }
-
-    // Remove the item
-    const removedItem = cart.items[itemIndex];
-    cart.items.splice(itemIndex, 1);
-
-    // Recalculate totals
-    let newSubtotal = 0;
-    for (const item of cart.items) {
-      const product = await Product.findById(item.productId);
-      if (product) {
-        newSubtotal += product.price * item.quantity;
-      }
-    }
-
-    cart.subtotal = newSubtotal;
-
-    // Recalculate discount if coupon is applied
-    let newDiscount = 0;
-    if (cart.coupon && cart.coupon.code) {
-      const coupon = await Coupon.findOne({
-        couponCode: cart.coupon.code,
-        isActive: true,
-        'dateRange.start': { $lte: new Date() },
-        'dateRange.end': { $gte: new Date() }
-      });
-
-      if (coupon) {
-        // Recalculate discount based on remaining items
-        newDiscount = await calculateCouponDiscount(cart, coupon);
-      } else {
-        // Remove invalid coupon
-        cart.coupon = null;
-      }
-    }
-
-    cart.discount = newDiscount;
-    cart.total = cart.subtotal - cart.discount;
-    cart.updatedAt = new Date();
-
-    await cart.save();
-
-    // Populate product details for response
-    await cart.populate('items.productId');
-
-    res.json({
-      success: true,
-      message: "Product removed from cart successfully",
-      removedItem: {
-        productId: removedItem.productId,
-        quantity: removedItem.quantity,
-        selectedVariant: removedItem.selectedVariant
-      },
-      cart: {
-        items: cart.items,
-        subtotal: cart.subtotal,
-        discount: cart.discount,
-        total: cart.total,
-        itemCount: cart.items.reduce((sum, item) => sum + item.quantity, 0),
-        coupon: cart.coupon
-      }
-    });
-
-  } catch (err) {
-    console.error("Remove product error:", err);
-    res.status(500).json({
-      success: false,
-      message: "Failed to remove product from cart",
-      error: err.message
-    });
-  }
-});
+// End of consolidated deletion routes
 
 // Helper function to calculate coupon discount (moved here for reuse)
 async function calculateCouponDiscount(cart, coupon) {
