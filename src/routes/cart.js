@@ -540,6 +540,20 @@ router.delete("/:productId", async (req, res) => {
       cart.pendingCheckoutSessionId = undefined;
     }
 
+    // Fallback: If the frontend sends the cartId instead of an itemId, we will clear the cart
+    // This handles legacy/un-migrated frontends passing the wrong UUID.
+    if (cart.cartId === productId) {
+      cart.items = [];
+      cart.updatedOn = new Date();
+      await cart.save();
+      const summary = await calculateCartSummary(cart);
+      return res.json({
+        success: true,
+        message: "Cart cleared successfully (used cartId)",
+        cart: { ...cart.toObject(), summary }
+      });
+    }
+
     const itemIndex = cart.items.findIndex(item =>
       item._id.toString() === productId ||
       item.productId.toString() === productId ||
