@@ -2403,6 +2403,7 @@ const schemas = {
     ringsize: { type: String }, // e.g., 6, 7, 8
     items: [
       {
+        itemId: { type: String }, // UUID v4 per cart item — used by frontend to DELETE specific items
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'jewelryModel', required: true },
         quantity: { type: Number, default: 1 },
         selectedVariant: {

@@ -334,6 +334,7 @@ router.post("/add", async (req, res) => {
     } else {
       // Add new item to cart with calculated price
       cart.items.push({
+        itemId: require('uuid').v4(), // Unique per-item UUID — frontend uses this to DELETE specific items
         productId,
         quantity,
         selectedVariant: { selectedOptions, customizations },
@@ -483,7 +484,9 @@ router.post("/remove", async (req, res) => {
     }
 
     const itemIndex = cart.items.findIndex(item =>
-      item._id.toString() === productId || item.productId.toString() === productId
+      item._id.toString() === productId ||
+      item.productId.toString() === productId ||
+      (item.itemId && item.itemId === productId)
     );
 
     if (itemIndex === -1) return res.status(404).json({ error: "Item not found" });
@@ -538,7 +541,9 @@ router.delete("/:productId", async (req, res) => {
     }
 
     const itemIndex = cart.items.findIndex(item =>
-      item._id.toString() === productId || item.productId.toString() === productId
+      item._id.toString() === productId ||
+      item.productId.toString() === productId ||
+      (item.itemId && item.itemId === productId)
     );
 
     if (itemIndex === -1) return res.status(404).json({ error: "Item not found in cart" });
