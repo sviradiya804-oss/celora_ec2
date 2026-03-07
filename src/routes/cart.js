@@ -708,6 +708,19 @@ router.get("/:userId", async (req, res) => {
       });
     }
 
+    // Backfill itemId for any items that were added before the itemId feature
+    let needsSave = false;
+    for (const item of cart.items) {
+      if (!item.itemId) {
+        item.itemId = require('uuid').v4();
+        needsSave = true;
+      }
+    }
+    if (needsSave) {
+      // Use updateOne to save only the items array without triggering full validation
+      await Cart.updateOne({ _id: cart._id }, { $set: { items: cart.items } });
+    }
+
     // Prepare items for response
     const validItems = [];
     for (const item of cart.items) {
