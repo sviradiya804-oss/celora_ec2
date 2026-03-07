@@ -540,18 +540,23 @@ router.delete("/:productId", async (req, res) => {
       cart.pendingCheckoutSessionId = undefined;
     }
 
-    // Fallback: If the frontend sends the cartId instead of an itemId, we will clear the cart
-    // This handles legacy/un-migrated frontends passing the wrong UUID.
+    // Fallback: If the frontend sends the cartId instead of an itemId, we will remove just ONE item
+    // to prevent mistakenly clearing the whole cart when they click "Delete" on a single product.
     if (cart.cartId === productId) {
-      cart.items = [];
-      cart.updatedOn = new Date();
-      await cart.save();
-      const summary = await calculateCartSummary(cart);
-      return res.json({
-        success: true,
-        message: "Cart cleared successfully (used cartId)",
-        cart: { ...cart.toObject(), summary }
-      });
+      if (cart.items.length > 0) {
+        // Just remove the first item to simulate a single delete
+        cart.items.splice(0, 1);
+        cart.updatedOn = new Date();
+        await cart.save();
+        const summary = await calculateCartSummary(cart);
+        return res.json({
+          success: true,
+          message: "Item removed successfully (fallback: used cartId to remove first item)",
+          cart: { ...cart.toObject(), summary }
+        });
+      } else {
+        return res.status(404).json({ error: "Cart is already empty" });
+      }
     }
 
     const itemIndex = cart.items.findIndex(item =>
