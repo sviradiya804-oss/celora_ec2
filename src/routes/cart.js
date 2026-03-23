@@ -49,6 +49,74 @@ try {
   }
 }
 
+// ─── Auth helper ──────────────────────────────────────────────────────────────
+// Extracts userId from the JWT Authorization header.
+// Throws with .status = 401 on missing/invalid token.
+function getUserIdFromToken(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    const err = new Error('Authorization token is required');
+    err.status = 401;
+    throw err;
+  }
+  const token = authHeader.split(' ')[1];
+  const decoded = jwt.verify(token, process.env.JWT_SECRET); // throws on invalid
+  return decoded.id;
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─── Pricing helper ───────────────────────────────────────────────────────────
+// Two-rule pricing engine matching the live site logic:
+//   Engagement rings  → pricing.metalPricing[n].finalPrice.{natural|lab}
+//   All other jewelry → addedDiamonds.selectedDiamonds[n].metalPricing[n].priceNatural|priceLab
+function getJewelryPrice(product, item) {
+  const selectedMetalId = item.selectedVariant?.selectedOptions?.metaldetail;
+  const diamondType = item.diamondDetails?.diamondType
+    || item.selectedVariant?.selectedOptions?.diamondType
+    || 'Natural';
+  const isNatural = diamondType.toLowerCase() !== 'lab';
+  const priceKey = isNatural ? 'natural' : 'lab';
+
+  // Resolve category value (may be object like {value:'engagement-rings'} or plain string)
+  const cat = product.category;
+  const catValue = (cat && typeof cat === 'object' && cat.value) ? cat.value : (typeof cat === 'string' ? cat : '');
+  const isEngagement = catValue.toLowerCase().includes('engagement');
+
+  if (isEngagement && Array.isArray(product.pricing?.metalPricing) && product.pricing.metalPricing.length > 0) {
+    // Engagement ring path
+    if (selectedMetalId) {
+      const entry = product.pricing.metalPricing.find(p => {
+        const id = p.metal?.id || p.metal;
+        return id && id.toString() === selectedMetalId.toString();
+      });
+      if (entry?.finalPrice?.[priceKey]) return entry.finalPrice[priceKey];
+    }
+    // Fallback: first metal entry
+    const first = product.pricing.metalPricing[0];
+    if (first?.finalPrice?.[priceKey]) return first.finalPrice[priceKey];
+  }
+
+  // Non-engagement: addedDiamonds path
+  const diamonds = product.addedDiamonds?.selectedDiamonds;
+  if (Array.isArray(diamonds) && diamonds.length > 0) {
+    const diamond = diamonds[0];
+    if (Array.isArray(diamond?.metalPricing) && diamond.metalPricing.length > 0) {
+      if (selectedMetalId) {
+        const metalEntry = diamond.metalPricing.find(m =>
+          m.metal && m.metal.toString() === selectedMetalId.toString()
+        );
+        if (metalEntry) return isNatural ? metalEntry.priceNatural : metalEntry.priceLab;
+      }
+      const firstMetal = diamond.metalPricing[0];
+      return isNatural ? firstMetal.priceNatural : firstMetal.priceLab;
+    }
+  }
+
+  // Last resort: stored price or product base price
+  return item.priceAtTime || product.price || null;
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 // Helper to normalize images
 function normalizeImages(imgs) {
   if (!imgs) return [];
@@ -191,7 +259,7 @@ function buildProductDescription(product, item) {
 // Add item to cart
 router.post("/add", async (req, res) => {
   try {
-    let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions, packagingId, packaging } = req.body;
+    let { sessionId, userId, productId, _id, productType, quantity = 1, selectedOptions, customizations, price, engravingOptions, packagingId, packaging, diamondDetails, ringsize } = req.body;
 
     // Normalize packaging ID
     const selectedPackagingId = packagingId || packaging;
@@ -205,25 +273,11 @@ router.post("/add", async (req, res) => {
       return res.status(400).json({ error: "Product ID (_id or productId) is required" });
     }
 
-    // Extract userId from req.user if available, otherwise fallback to token
-    if (!userId) {
-      if (req.user && req.user.userId) {
-        userId = req.user.userId;
-      } else {
-        const authHeader = req.headers.authorization;
-        if (!authHeader) {
-          return res.status(401).json({ error: "Authorization token is required" });
-        }
-
-        const token = authHeader.split(' ')[1]; // Assuming Bearer token format
-        try {
-          const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-          userId = decoded.id;
-        } catch (err) {
-          return res.status(401).json({ error: "Invalid or expired token" });
-        }
-      }
+    // Always resolve userId from the JWT token (token is the single source of truth)
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
     // Remember whether client provided a sessionId
@@ -250,7 +304,14 @@ router.post("/add", async (req, res) => {
     }
 
     // Calculate the correct price based on selected variations
-    const calculatedPrice = price || calculateProductPrice(product, selectedOptions);
+    // 1. Client-provided price (most specific)
+    // 2. calculateProductPrice (uses metaldetail if present)
+    // 3. getJewelryPrice (two-rule engine: engagement-ring path or addedDiamonds path)
+    const draftItem = { selectedVariant: { selectedOptions, customizations }, diamondDetails };
+    let calculatedPrice = price
+      || calculateProductPrice(product, selectedOptions)
+      || getJewelryPrice(product, draftItem)
+      || 0;
 
     console.log("Product pricing info:", {
       productId: product._id,
@@ -334,16 +395,21 @@ router.post("/add", async (req, res) => {
     } else {
       // Add new item to cart with calculated price
       cart.items.push({
+        itemId: require('uuid').v4(),
         productId,
         quantity,
         selectedVariant: { selectedOptions, customizations },
-        engravingOptions, // Add engraving options to the new item
+        engravingOptions,
         packaging: selectedPackagingId,
+        diamondDetails: diamondDetails || undefined,
         priceAtTime: calculatedPrice
       });
 
       console.log(`Added new cart item: quantity=${quantity}, price=${calculatedPrice}`);
     }
+
+    // Store ring size at cart level if provided
+    if (ringsize) cart.ringsize = ringsize;
 
     cart.updatedOn = new Date();
     await cart.save();
@@ -377,9 +443,18 @@ router.post("/add", async (req, res) => {
 // Update quantity
 router.put("/update", async (req, res) => {
   try {
-    const { sessionId, userId, productId, quantity, engravingOptions } = req.body;
+    const { sessionId, itemId, productId, quantity, engravingOptions, diamondDetails } = req.body;
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
+    }
+
+    const query = { userId, isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
+    const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
 
     // Check if cart has a pending checkout session
@@ -400,14 +475,15 @@ router.put("/update", async (req, res) => {
       }
     }
 
-
-    const item = cart.items.find(item => item.productId.toString() === productId);
+    // Find by itemId first, fallback to productId for old clients
+    const item = itemId
+      ? cart.items.find(i => i.itemId === itemId)
+      : cart.items.find(i => i.productId.toString() === productId);
     if (!item) return res.status(404).json({ error: "Item not found in cart" });
 
     item.quantity = quantity;
-    if (engravingOptions) {
-      item.engravingOptions = engravingOptions; // Update engraving options if provided
-    }
+    if (engravingOptions) item.engravingOptions = engravingOptions;
+    if (diamondDetails) item.diamondDetails = diamondDetails;
     await cart.save();
 
     res.json({ message: "Quantity updated", cart });
@@ -420,15 +496,16 @@ router.put("/update", async (req, res) => {
 // Clear entire cart - DELETE /api/cart/clear
 router.delete("/clear", async (req, res) => {
   try {
-    const { sessionId, userId } = req.body;
-
-    if (!sessionId && !userId) {
-      return res.status(400).json({ error: "SessionId or userId is required" });
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    else if (sessionId) query.sessionId = sessionId;
+    const { sessionId } = req.body;
+    const query = { userId, isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
@@ -463,12 +540,18 @@ router.delete("/clear", async (req, res) => {
 // Remove item from cart (Legacy POST /api/cart/remove)
 router.post("/remove", async (req, res) => {
   try {
-    const { sessionId, userId, productId } = req.body;
-    if (!productId) return res.status(400).json({ error: "ProductId is required" });
+    const { sessionId, itemId, productId } = req.body;
+    if (!itemId && !productId) return res.status(400).json({ error: "itemId or productId is required" });
 
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    else if (sessionId) query.sessionId = sessionId;
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
+    }
+
+    const query = { userId, isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
@@ -482,8 +565,11 @@ router.post("/remove", async (req, res) => {
       cart.pendingCheckoutSessionId = undefined;
     }
 
+    // Find by itemId first, then _id, then productId (old clients)
     const itemIndex = cart.items.findIndex(item =>
-      item._id.toString() === productId || item.productId.toString() === productId
+      (itemId && item.itemId === itemId) ||
+      item._id.toString() === productId ||
+      item.productId.toString() === productId
     );
 
     if (itemIndex === -1) return res.status(404).json({ error: "Item not found" });
@@ -500,34 +586,39 @@ router.post("/remove", async (req, res) => {
   }
 });
 
-// Remove item from cart - Specific handler for /api/cart/:productId
-router.delete("/:productId", async (req, res) => {
+// Remove item OR clear cart - DELETE /api/cart/:id
+//
+// Auth  : JWT in Authorization header — no body required
+// Param : cartId | sessionId | itemId (UUID v4) | item _id | productId
+//
+// Resolution order:
+//   1. If param is cartId/sessionId AND itemId/productId is also given
+//      (query string or body)  → remove that specific item
+//   2. If param is cartId/sessionId and NO item specified → clear entire cart
+//   3. If param is itemId / item _id / productId → remove that item
+router.delete("/:id", async (req, res) => {
   try {
-    const productId = req.params.productId;
-    const { sessionId, userId: bodyUserId } = req.body;
-    let userId = bodyUserId;
+    const paramId = req.params.id;
 
-    // Support extracting userId from auth header if available
-    if (!userId && req.headers.authorization) {
-      try {
-        const token = req.headers.authorization.split(' ')[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        userId = decoded.id;
-      } catch (e) { }
+    // Extract userId from JWT — no body required
+    const authHeader = req.headers.authorization;
+    if (!authHeader) return res.status(401).json({ error: "Authorization token is required" });
+
+    let userId;
+    try {
+      const token = authHeader.split(' ')[1];
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      userId = decoded.id;
+    } catch (e) {
+      return res.status(401).json({ error: "Invalid or expired token" });
     }
 
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    else if (sessionId) query.sessionId = sessionId;
-    else return res.status(400).json({ error: "User identity (userId or sessionId) required" });
-
-    const cart = await Cart.findOne(query);
+    const cart = await Cart.findOne({ userId, isCheckedOut: false });
     if (!cart) return res.status(404).json({ error: "Cart not found" });
 
     // Checkout safety
     if (cart.pendingCheckoutSessionId) {
-      const lastUpdated = cart.updatedOn || new Date();
-      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+      const diffMinutes = (Date.now() - (cart.updatedOn || new Date()).getTime()) / (1000 * 60);
       if (diffMinutes < 10) {
         return res.status(400).json({
           error: "Cart is in checkout. Cannot modify.",
@@ -537,104 +628,76 @@ router.delete("/:productId", async (req, res) => {
       cart.pendingCheckoutSessionId = undefined;
     }
 
-    const itemIndex = cart.items.findIndex(item =>
-      item._id.toString() === productId || item.productId.toString() === productId
-    );
+    const isCartIdentifier = (paramId === cart.cartId || paramId === cart.sessionId);
 
-    if (itemIndex === -1) return res.status(404).json({ error: "Item not found in cart" });
+    // Item identifier from query string (?itemId=...) or body — whichever is provided
+    const itemTarget = req.query.itemId || req.query.productId
+      || req.body?.itemId || req.body?.productId;
+
+    // ── Helper: find item index by any identifier ─────────────────────────────
+    function findItemIndex(id) {
+      if (!id) return -1;
+      return cart.items.findIndex(item =>
+        (item.itemId && item.itemId === id) ||
+        item._id.toString() === id ||
+        item.productId.toString() === id
+      );
+    }
+
+    // ── Case 1: cartId/sessionId in URL + item specified → remove that item ───
+    if (isCartIdentifier && itemTarget) {
+      const idx = findItemIndex(itemTarget);
+      if (idx === -1) return res.status(404).json({ error: "Item not found in cart" });
+
+      cart.items.splice(idx, 1);
+      cart.updatedOn = new Date();
+      await cart.save();
+      const summary = await calculateCartSummary(cart);
+      return res.json({ success: true, message: "Item removed successfully", cart: { ...cart.toObject(), summary } });
+    }
+
+    // ── Case 2: cartId/sessionId in URL, no item specified → clear entire cart ─
+    if (isCartIdentifier) {
+      cart.items = [];
+      cart.coupon = undefined;
+      cart.updatedOn = new Date();
+      await cart.save();
+      return res.json({
+        success: true,
+        message: "Cart cleared successfully",
+        cart: { ...cart.toObject(), summary: { subtotal: 0, total: 0, totalItems: 0, flatDiscountAmount: 0, couponDiscountAmount: 0, totalDiscount: 0 } }
+      });
+    }
+
+    // ── Case 3: param is directly an itemId / item _id / productId ─────────────
+    const itemIndex = findItemIndex(paramId);
+    if (itemIndex === -1) {
+      return res.status(404).json({
+        error: "Item not found in cart",
+        hint: "Use DELETE /api/cart/:cartId?itemId=<itemId> to remove a specific item, or DELETE /api/cart/:cartId to clear the whole cart"
+      });
+    }
 
     cart.items.splice(itemIndex, 1);
     cart.updatedOn = new Date();
     await cart.save();
-
     const summary = await calculateCartSummary(cart);
-    res.json({
-      success: true,
-      message: "Item removed successfully",
-      cart: { ...cart.toObject(), summary }
-    });
+    res.json({ success: true, message: "Item removed successfully", cart: { ...cart.toObject(), summary } });
+
   } catch (err) {
     console.error("Remove DELETE error:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Clear entire cart - DELETE /api/cart/clear
-router.delete("/clear", async (req, res) => {
-  try {
-    const { sessionId, userId } = req.body;
-
-    // At least one identifier is required
-    if (!sessionId && !userId) {
-      return res.status(400).json({
-        error: "At least one of sessionId or userId is required"
-      });
-    }
-
-    // Build query based on provided parameters
-    const query = { isCheckedOut: false };
-    if (sessionId) query.sessionId = sessionId;
-    if (userId) query.userId = userId;
-
-    const cart = await Cart.findOne(query);
-
-    if (!cart) {
-      return res.status(404).json({
-        error: "Cart not found",
-        message: "No active cart found for the provided identifiers"
-      });
-    }
-
-    // Store cart info for response
-    const cartInfo = {
-      cartId: cart.cartId,
-      sessionId: cart.sessionId,
-      userId: cart.userId,
-      itemsCleared: cart.items.length,
-      couponRemoved: !!cart.coupon
-    };
-
-    // Clear all items and remove coupon
-    cart.items = [];
-    cart.coupon = undefined;
-    cart.pendingCheckoutSessionId = undefined; // Also clear any pending checkout
-    cart.updatedOn = new Date();
-    await cart.save();
-
-    res.json({
-      success: true,
-      message: "Cart cleared successfully",
-      ...cartInfo,
-      cart: {
-        _id: cart._id,
-        sessionId: cart.sessionId,
-        userId: cart.userId,
-        items: [],
-        summary: {
-          subtotal: 0,
-          total: 0,
-          itemCount: 0,
-          totalItems: 0,
-          hasItems: false
-        }
-      }
-    });
-  } catch (err) {
-    console.error("Clear cart error:", err);
-    res.status(500).json({
-      error: "Internal server error",
-      message: err.message
-    });
-  }
-});
-
 // Alternative: Clear cart by userId (GET with query params or dedicated endpoint)
 router.post("/clear-by-user", async (req, res) => {
   try {
-    const { userId } = req.body;
-
-    if (!userId) {
-      return res.status(400).json({ error: "userId is required" });
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
     const cart = await Cart.findOne({ userId, isCheckedOut: false });
@@ -670,15 +733,21 @@ router.post("/clear-by-user", async (req, res) => {
 });
 
 // Get cart contents
+// Accepts userId in the URL param OR from the JWT Authorization header.
 router.get("/:userId", async (req, res) => {
   try {
-    const { userId } = req.params;
-    const { sessionId } = req.query;
+    // Prefer token-based userId; fall back to URL param for backwards compatibility
+    let userId = req.params.userId;
+    try {
+      const tokenUserId = getUserIdFromToken(req);
+      if (tokenUserId) userId = tokenUserId; // token wins
+    } catch (_) { /* no token — use URL param */ }
 
     if (!userId) {
       return res.status(400).json({ error: "UserId is required" });
     }
 
+    const { sessionId } = req.query;
     // Find cart
     const query = { userId, isCheckedOut: false };
     if (sessionId) {
@@ -687,7 +756,7 @@ router.get("/:userId", async (req, res) => {
 
     const cart = await Cart.findOne(query).populate({
       path: 'items.productId',
-      select: 'title description price images category material weight dimensions cadCode'
+      select: 'title name description price images category material weight dimensions cadCode jewelryName pricing addedDiamonds'
     });
 
     if (!cart) {
@@ -707,7 +776,7 @@ router.get("/:userId", async (req, res) => {
     const validItems = [];
     for (const item of cart.items) {
       if (item.productId) {
-        const price = item.priceAtTime || item.productId.price || 0;
+        const price = getJewelryPrice(item.productId, item) || item.priceAtTime || item.productId.price || 0;
         const itemTotal = price * item.quantity;
 
         // Normalize category if it's stringified JSON
@@ -863,10 +932,11 @@ router.post("/apply-coupon", async (req, res) => {
     const ineligibleItems = [];
 
     for (let item of cart.items) {
-      const product = await Product.findById(item.productId);
+      const product = await Jewelry.findById(item.productId) || await Product.findById(item.productId);
       if (!product) continue;
 
-      const itemTotal = product.price * item.quantity;
+      const itemPrice = getJewelryPrice(product, item) || item.priceAtTime || product.price || 0;
+      const itemTotal = itemPrice * item.quantity;
       cartTotal += itemTotal;
 
       let isEligible = false;
@@ -874,9 +944,13 @@ router.post("/apply-coupon", async (req, res) => {
       // Check coupon type specificity (category takes priority over product if both are set)
       if (coupon.categoryWise && coupon.selectedCategory && coupon.selectedCategory.length > 0) {
         // Category-specific coupon
+        // Jewelry category may be stored as an object {value, label} or a plain string
+        const productCatValue = (product.category && typeof product.category === 'object' && product.category.value)
+          ? product.category.value
+          : (typeof product.category === 'string' ? product.category : '');
         const isEligibleCategory = coupon.selectedCategory.some(cat =>
-          cat.categoryName && product.category &&
-          product.category.toLowerCase().trim() === cat.categoryName.toLowerCase().trim()
+          cat.categoryName &&
+          productCatValue.toLowerCase().trim() === cat.categoryName.toLowerCase().trim()
         );
         if (isEligibleCategory) {
           isEligible = true;
@@ -1779,42 +1853,81 @@ router.post("/checkout", async (req, res) => {
 
     // Create order record with enhanced data
     const orderProducts = [];
+    const orderSubOrders = [];
+    const { v1: uuidv1 } = require('uuid');
+
+    // Track max estimatedDeliveryDays across all items to compute expectedDeliveryDate
+    let maxDeliveryDays = 5; // safe default
+
     for (let item of cart.items) {
       const product = await Jewelry.findById(item.productId);
       if (product) {
         // Use the priceAtTime that was calculated with variant pricing
         const itemPrice = item.priceAtTime || product.price;
+        const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
 
+        // Accumulate max delivery days from product config (default 5 if not set)
+        const productDeliveryDays = product.estimatedDeliveryDays || 5;
+        if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+
+        const productDetailsSnapshot = {
+          title: product.title || product.name,
+          name: product.name || product.title,
+          description: product.description,
+          images: product.images || [],
+          category: product.category,
+          material: product.material,
+          price: itemPrice,
+          cadCode: product.cadCode,
+          slug: product.slug || null,        // SEO slug for product URL
+          selectedVariant: item.selectedVariant
+        };
+
+        // Legacy products array — kept for backwards compatibility
         orderProducts.push({
           productId: item.productId,
           quantity: item.quantity,
-          type: product.type || 'Premade', // Use product type, default to Premade
-          priceAtTime: itemPrice, // Use variant-aware price
-          imageUrl: (product.images && product.images.length > 0) ? product.images[0] : null, // Store first image URL
-          productDetails: {
-            title: product.title || product.name,
-            name: product.name || product.title,
-            description: product.description,
-            images: product.images || [],
-            category: product.category,
-            material: product.material,
-            price: itemPrice, // Store variant-aware price
-            selectedVariant: item.selectedVariant // Store variant info in productDetails
-          }
+          type: product.type || 'Premade',
+          priceAtTime: itemPrice,
+          imageUrl: firstImage,
+          productDetails: productDetailsSnapshot
+        });
+
+        // Sub-order: one per cart item, each with its own status & progress
+        orderSubOrders.push({
+          subOrderId: uuidv1(),
+          productId: item.productId,
+          quantity: item.quantity,
+          type: product.type || 'Premade',
+          priceAtTime: itemPrice,
+          imageUrl: firstImage,
+          productDetails: productDetailsSnapshot,
+          engravingDetails: item.engravingOptions ? {
+            hasEngraving: true,
+            engravingText: item.engravingOptions.engravingText,
+            font: item.engravingOptions.font
+          } : { hasEngraving: false },
+          status: 'Pending',
+          progress: {}
         });
       }
     }
 
+    // expectedDeliveryDate: today + max estimatedDeliveryDays across all items
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     const order = new Order({
-      orderId: require('uuid').v1(),
+      orderId: uuidv1(),
       customer: userId,
       products: orderProducts,
+      subOrders: orderSubOrders,
       total: totalAmount,
       subtotal: subtotalAmount,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
       shippingDetails: parsedShippingDetails || {
-        estimatedDeliveryDays: 5,
+        estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
         shippingCost: 0
       },
@@ -1828,7 +1941,7 @@ router.post("/checkout", async (req, res) => {
       },
       createdBy: userId,
       updatedBy: userId,
-      referenceId: require('uuid').v1()
+      referenceId: uuidv1()
     });
 
     await order.save();

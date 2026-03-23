@@ -1,5 +1,6 @@
 require('dotenv').config();
 require("./cron/exchangeRateCron");
+require("./cron/dbBackupCron");
 
 const express = require('express');
 const helmet = require('helmet');

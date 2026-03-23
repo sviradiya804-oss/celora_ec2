@@ -93,6 +93,7 @@ const schemas = {
           packaging: { type: mongoose.Schema.Types.ObjectId, ref: 'packaging' },
           price: { type: Number },
           cadCode: { type: String },
+          slug: { type: String },           // SEO slug for product URL
           images: { type: [String] },
           selectedVariant: { type: mongoose.Schema.Types.Mixed }
         },
@@ -138,12 +139,97 @@ const schemas = {
         }
       }
     ],
+
+    // Sub-orders: one per cart item — each tracks its own status & progress independently
+    subOrders: [
+      {
+        subOrderId: { type: String }, // UUID v1
+        productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
+        quantity: { type: Number, required: true },
+        type: {
+          type: String,
+          enum: ['Premade', 'Custom'],
+          default: 'Premade'
+        },
+        priceAtTime: { type: Number },
+        imageUrl: { type: String },
+        productDetails: {
+          title: { type: String },
+          name: { type: String },
+          description: { type: String },
+          category: { type: String },
+          material: { type: String },
+          metalType: { type: String },
+          ringSize: { type: String },
+          diamondType: { type: String },
+          packaging: { type: mongoose.Schema.Types.ObjectId, ref: 'packaging' },
+          price: { type: Number },
+          cadCode: { type: String },
+          slug: { type: String },           // SEO slug for product URL
+          images: { type: [String] },
+          selectedVariant: { type: mongoose.Schema.Types.Mixed }
+        },
+        engravingDetails: {
+          hasEngraving: { type: Boolean, default: false },
+          engravingText: { type: String },
+          font: { type: String },
+          engravingType: {
+            type: String,
+            enum: ['Text', 'Symbol', 'Date', 'Initials', 'Custom Design']
+          },
+          engravingLocation: {
+            type: String,
+            enum: ['Inside Band', 'Outside Band', 'Back', 'Front', 'Side', 'Custom Location']
+          },
+          customDesignFile: { type: String },
+          specialInstructions: { type: String },
+          engravingCost: { type: Number, default: 0 },
+          estimatedDeliveryDays: { type: Number },
+          engravingStatus: {
+            type: String,
+            enum: ['Pending', 'In Progress', 'Completed', 'Approved', 'Cancelled'],
+            default: 'Pending'
+          }
+        },
+        status: {
+          type: String,
+          enum: ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'],
+          default: 'Pending'
+        },
+        progress: {
+          confirmed: {
+            date: { type: Date },
+            confirmedImages: { type: [String] },
+            status: { type: String }
+          },
+          manufacturing: {
+            date: { type: Date },
+            manufacturingImages: { type: [String] }
+          },
+          qualityAssurance: {
+            date: { type: Date },
+            qualityAssuranceImages: { type: [String] }
+          },
+          outForDelivery: {
+            date: { type: Date },
+            outForDeliveryImages: { type: [String] },
+            trackingId: { type: String },
+            trackingLink: { type: String }
+          },
+          delivered: {
+            date: { type: Date }
+          }
+        }
+      }
+    ],
+
     total: { type: Number, required: true }, //amount for the order
     paymetmethod: {
       type: String,
       default: 'stripe'
     }, // e.g., 'Credit Card', 'PayPal', etc.
     orderedOn: { type: Date, default: Date.now },
+    expectedDeliveryDate: { type: Date }, // Computed at checkout: now + max(estimatedDeliveryDays across items)
     status: {
       type: String,
       enum: ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'],
@@ -1691,20 +1777,23 @@ const schemas = {
     // Category-wise like 'Engagement Rings', etc.
     discountCategory: { type: String, enum: ['Engagement Rings', 'Wedding Bands', 'Earrings', 'Bracelet', 'Pendant', 'Diamond'] },
 
-    // Allow for all or selected products
+    // Allow for all, selected products, or CAD code targeting
     allowThisDiscount: {
       type: String,
-      enum: ['all', 'selectProducts'],
+      enum: ['all', 'selectProducts', 'cadCode'],
       required: true
     },
 
-    // Array of product ObjectIds
+    // Array of product ObjectIds (used when allowThisDiscount === 'selectProducts')
     selectedProductIds: [
       {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'jewelry'
       }
     ],
+
+    // Array of CAD codes (used when allowThisDiscount === 'cadCode')
+    selectedCadCodes: [{ type: String }],
 
     // Display fields
     discountName: { type: String, required: true },
@@ -2403,8 +2492,21 @@ const schemas = {
     ringsize: { type: String }, // e.g., 6, 7, 8
     items: [
       {
+        itemId: { type: String }, // UUID v4 — unique per cart line
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'jewelryModel', required: true },
         quantity: { type: Number, default: 1 },
+        // Diamond selected for this jewelry item (from jewelry's addedDiamonds / pricing config)
+        diamondDetails: {
+          shape: { type: String },
+          carat: { type: Number },
+          cut: { type: String },
+          clarity: { type: String },
+          color: { type: String },
+          lab: { type: Boolean },            // true = Lab, false = Natural
+          diamondType: { type: String, enum: ['Natural', 'Lab'] },
+          price: { type: Number },           // base diamond cost
+          markup_price: { type: Number }     // customer-facing price after markup
+        },
         selectedVariant: {
           selectedOptions: {
             shape: { type: mongoose.Schema.Types.Mixed }, // ref: 'Shape' but allow String
