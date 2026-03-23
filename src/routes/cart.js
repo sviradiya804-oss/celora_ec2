@@ -49,6 +49,22 @@ try {
   }
 }
 
+// ─── Auth helper ──────────────────────────────────────────────────────────────
+// Extracts userId from the JWT Authorization header.
+// Throws with .status = 401 on missing/invalid token.
+function getUserIdFromToken(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    const err = new Error('Authorization token is required');
+    err.status = 401;
+    throw err;
+  }
+  const token = authHeader.split(' ')[1];
+  const decoded = jwt.verify(token, process.env.JWT_SECRET); // throws on invalid
+  return decoded.id;
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 // ─── Pricing helper ───────────────────────────────────────────────────────────
 // Two-rule pricing engine matching the live site logic:
 //   Engagement rings  → pricing.metalPricing[n].finalPrice.{natural|lab}
@@ -257,25 +273,11 @@ router.post("/add", async (req, res) => {
       return res.status(400).json({ error: "Product ID (_id or productId) is required" });
     }
 
-    // Extract userId from req.user if available, otherwise fallback to token
-    if (!userId) {
-      if (req.user && req.user.userId) {
-        userId = req.user.userId;
-      } else {
-        const authHeader = req.headers.authorization;
-        if (!authHeader) {
-          return res.status(401).json({ error: "Authorization token is required" });
-        }
-
-        const token = authHeader.split(' ')[1]; // Assuming Bearer token format
-        try {
-          const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-          userId = decoded.id;
-        } catch (err) {
-          return res.status(401).json({ error: "Invalid or expired token" });
-        }
-      }
+    // Always resolve userId from the JWT token (token is the single source of truth)
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
     // Remember whether client provided a sessionId
@@ -441,9 +443,18 @@ router.post("/add", async (req, res) => {
 // Update quantity
 router.put("/update", async (req, res) => {
   try {
-    const { sessionId, userId, itemId, productId, quantity, engravingOptions, diamondDetails } = req.body;
+    const { sessionId, itemId, productId, quantity, engravingOptions, diamondDetails } = req.body;
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
+    }
+
+    const query = { userId, isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
+    const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
 
     // Check if cart has a pending checkout session
@@ -485,15 +496,16 @@ router.put("/update", async (req, res) => {
 // Clear entire cart - DELETE /api/cart/clear
 router.delete("/clear", async (req, res) => {
   try {
-    const { sessionId, userId } = req.body;
-
-    if (!sessionId && !userId) {
-      return res.status(400).json({ error: "SessionId or userId is required" });
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    else if (sessionId) query.sessionId = sessionId;
+    const { sessionId } = req.body;
+    const query = { userId, isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
@@ -528,12 +540,18 @@ router.delete("/clear", async (req, res) => {
 // Remove item from cart (Legacy POST /api/cart/remove)
 router.post("/remove", async (req, res) => {
   try {
-    const { sessionId, userId, itemId, productId } = req.body;
+    const { sessionId, itemId, productId } = req.body;
     if (!itemId && !productId) return res.status(400).json({ error: "itemId or productId is required" });
 
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    else if (sessionId) query.sessionId = sessionId;
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
+    }
+
+    const query = { userId, isCheckedOut: false };
+    if (sessionId) query.sessionId = sessionId;
 
     const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
@@ -568,35 +586,39 @@ router.post("/remove", async (req, res) => {
   }
 });
 
-// Remove item from cart - DELETE /api/cart/:itemIdOrProductId
-// Param can be either a UUID v4 itemId or a MongoDB productId
-router.delete("/:productId", async (req, res) => {
+// Remove item OR clear cart - DELETE /api/cart/:id
+//
+// Auth  : JWT in Authorization header — no body required
+// Param : cartId | sessionId | itemId (UUID v4) | item _id | productId
+//
+// Resolution order:
+//   1. If param is cartId/sessionId AND itemId/productId is also given
+//      (query string or body)  → remove that specific item
+//   2. If param is cartId/sessionId and NO item specified → clear entire cart
+//   3. If param is itemId / item _id / productId → remove that item
+router.delete("/:id", async (req, res) => {
   try {
-    const paramId = req.params.productId;
-    const { sessionId, userId: bodyUserId } = req.body;
-    let userId = bodyUserId;
+    const paramId = req.params.id;
 
-    // Support extracting userId from auth header if available
-    if (!userId && req.headers.authorization) {
-      try {
-        const token = req.headers.authorization.split(' ')[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        userId = decoded.id;
-      } catch (e) { }
+    // Extract userId from JWT — no body required
+    const authHeader = req.headers.authorization;
+    if (!authHeader) return res.status(401).json({ error: "Authorization token is required" });
+
+    let userId;
+    try {
+      const token = authHeader.split(' ')[1];
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      userId = decoded.id;
+    } catch (e) {
+      return res.status(401).json({ error: "Invalid or expired token" });
     }
 
-    const query = { isCheckedOut: false };
-    if (userId) query.userId = userId;
-    else if (sessionId) query.sessionId = sessionId;
-    else return res.status(400).json({ error: "User identity (userId or sessionId) required" });
-
-    const cart = await Cart.findOne(query);
+    const cart = await Cart.findOne({ userId, isCheckedOut: false });
     if (!cart) return res.status(404).json({ error: "Cart not found" });
 
     // Checkout safety
     if (cart.pendingCheckoutSessionId) {
-      const lastUpdated = cart.updatedOn || new Date();
-      const diffMinutes = (Date.now() - lastUpdated.getTime()) / (1000 * 60);
+      const diffMinutes = (Date.now() - (cart.updatedOn || new Date()).getTime()) / (1000 * 60);
       if (diffMinutes < 10) {
         return res.status(400).json({
           error: "Cart is in checkout. Cannot modify.",
@@ -606,107 +628,76 @@ router.delete("/:productId", async (req, res) => {
       cart.pendingCheckoutSessionId = undefined;
     }
 
-    // Match by itemId (UUID v4), MongoDB _id, or productId — in that order
-    const itemIndex = cart.items.findIndex(item =>
-      item.itemId === paramId ||
-      item._id.toString() === paramId ||
-      item.productId.toString() === paramId
-    );
+    const isCartIdentifier = (paramId === cart.cartId || paramId === cart.sessionId);
 
-    if (itemIndex === -1) return res.status(404).json({ error: "Item not found in cart" });
+    // Item identifier from query string (?itemId=...) or body — whichever is provided
+    const itemTarget = req.query.itemId || req.query.productId
+      || req.body?.itemId || req.body?.productId;
+
+    // ── Helper: find item index by any identifier ─────────────────────────────
+    function findItemIndex(id) {
+      if (!id) return -1;
+      return cart.items.findIndex(item =>
+        (item.itemId && item.itemId === id) ||
+        item._id.toString() === id ||
+        item.productId.toString() === id
+      );
+    }
+
+    // ── Case 1: cartId/sessionId in URL + item specified → remove that item ───
+    if (isCartIdentifier && itemTarget) {
+      const idx = findItemIndex(itemTarget);
+      if (idx === -1) return res.status(404).json({ error: "Item not found in cart" });
+
+      cart.items.splice(idx, 1);
+      cart.updatedOn = new Date();
+      await cart.save();
+      const summary = await calculateCartSummary(cart);
+      return res.json({ success: true, message: "Item removed successfully", cart: { ...cart.toObject(), summary } });
+    }
+
+    // ── Case 2: cartId/sessionId in URL, no item specified → clear entire cart ─
+    if (isCartIdentifier) {
+      cart.items = [];
+      cart.coupon = undefined;
+      cart.updatedOn = new Date();
+      await cart.save();
+      return res.json({
+        success: true,
+        message: "Cart cleared successfully",
+        cart: { ...cart.toObject(), summary: { subtotal: 0, total: 0, totalItems: 0, flatDiscountAmount: 0, couponDiscountAmount: 0, totalDiscount: 0 } }
+      });
+    }
+
+    // ── Case 3: param is directly an itemId / item _id / productId ─────────────
+    const itemIndex = findItemIndex(paramId);
+    if (itemIndex === -1) {
+      return res.status(404).json({
+        error: "Item not found in cart",
+        hint: "Use DELETE /api/cart/:cartId?itemId=<itemId> to remove a specific item, or DELETE /api/cart/:cartId to clear the whole cart"
+      });
+    }
 
     cart.items.splice(itemIndex, 1);
     cart.updatedOn = new Date();
     await cart.save();
-
     const summary = await calculateCartSummary(cart);
-    res.json({
-      success: true,
-      message: "Item removed successfully",
-      cart: { ...cart.toObject(), summary }
-    });
+    res.json({ success: true, message: "Item removed successfully", cart: { ...cart.toObject(), summary } });
+
   } catch (err) {
     console.error("Remove DELETE error:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Clear entire cart - DELETE /api/cart/clear
-router.delete("/clear", async (req, res) => {
-  try {
-    const { sessionId, userId } = req.body;
-
-    // At least one identifier is required
-    if (!sessionId && !userId) {
-      return res.status(400).json({
-        error: "At least one of sessionId or userId is required"
-      });
-    }
-
-    // Build query based on provided parameters
-    const query = { isCheckedOut: false };
-    if (sessionId) query.sessionId = sessionId;
-    if (userId) query.userId = userId;
-
-    const cart = await Cart.findOne(query);
-
-    if (!cart) {
-      return res.status(404).json({
-        error: "Cart not found",
-        message: "No active cart found for the provided identifiers"
-      });
-    }
-
-    // Store cart info for response
-    const cartInfo = {
-      cartId: cart.cartId,
-      sessionId: cart.sessionId,
-      userId: cart.userId,
-      itemsCleared: cart.items.length,
-      couponRemoved: !!cart.coupon
-    };
-
-    // Clear all items and remove coupon
-    cart.items = [];
-    cart.coupon = undefined;
-    cart.pendingCheckoutSessionId = undefined; // Also clear any pending checkout
-    cart.updatedOn = new Date();
-    await cart.save();
-
-    res.json({
-      success: true,
-      message: "Cart cleared successfully",
-      ...cartInfo,
-      cart: {
-        _id: cart._id,
-        sessionId: cart.sessionId,
-        userId: cart.userId,
-        items: [],
-        summary: {
-          subtotal: 0,
-          total: 0,
-          itemCount: 0,
-          totalItems: 0,
-          hasItems: false
-        }
-      }
-    });
-  } catch (err) {
-    console.error("Clear cart error:", err);
-    res.status(500).json({
-      error: "Internal server error",
-      message: err.message
-    });
-  }
-});
-
 // Alternative: Clear cart by userId (GET with query params or dedicated endpoint)
 router.post("/clear-by-user", async (req, res) => {
   try {
-    const { userId } = req.body;
-
-    if (!userId) {
-      return res.status(400).json({ error: "userId is required" });
+    let userId;
+    try {
+      userId = getUserIdFromToken(req);
+    } catch (err) {
+      return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
     const cart = await Cart.findOne({ userId, isCheckedOut: false });
@@ -742,15 +733,21 @@ router.post("/clear-by-user", async (req, res) => {
 });
 
 // Get cart contents
+// Accepts userId in the URL param OR from the JWT Authorization header.
 router.get("/:userId", async (req, res) => {
   try {
-    const { userId } = req.params;
-    const { sessionId } = req.query;
+    // Prefer token-based userId; fall back to URL param for backwards compatibility
+    let userId = req.params.userId;
+    try {
+      const tokenUserId = getUserIdFromToken(req);
+      if (tokenUserId) userId = tokenUserId; // token wins
+    } catch (_) { /* no token — use URL param */ }
 
     if (!userId) {
       return res.status(400).json({ error: "UserId is required" });
     }
 
+    const { sessionId } = req.query;
     // Find cart
     const query = { userId, isCheckedOut: false };
     if (sessionId) {
