@@ -124,8 +124,19 @@ async function calculateCartSummary(cart) {
     }
 
     // 2. Fetch and apply Automatic Flat Discounts
-    const activeFlatDiscounts = await FlatDiscount.find({ status: true });
+    const now = new Date();
+    const activeFlatDiscounts = await FlatDiscount.find({
+        status: true,
+        $or: [{ validTill: { $exists: false } }, { validTill: null }, { validTill: { $gte: now } }]
+    });
     let flatDiscountAmount = 0;
+
+    // Normalize a category string to slug form for comparison.
+    // "Engagement Rings" → "engagement-rings"
+    // "engagement-rings" → "engagement-rings"
+    function normalizeCategory(cat) {
+        return (cat || '').toLowerCase().trim().replace(/\s+/g, '-');
+    }
 
     for (const itemData of itemsWithDetails) {
         const product = itemData.product;
@@ -135,48 +146,75 @@ async function calculateCartSummary(cart) {
         let bestFD = null;
 
         for (const fd of activeFlatDiscounts) {
-            // Rule: Check minimum order value against the FULL cart subtotal
+            // Check minimum order value against the FULL cart subtotal
             if (subtotal < (fd.minimumOrderValue || 0)) continue;
 
             let isEligible = false;
 
-            // Eligibility by Product
+            // --- Eligibility by targeting mode ---
             if (fd.allowThisDiscount === 'all') {
                 isEligible = true;
+
             } else if (fd.allowThisDiscount === 'selectProducts') {
                 if (fd.selectedProductIds?.some(id => id.toString() === product._id.toString())) {
                     isEligible = true;
                 }
+
+            } else if (fd.allowThisDiscount === 'cadCode') {
+                // CAD code targeting: match product.cadCode against selectedCadCodes array
+                if (product.cadCode && fd.selectedCadCodes?.length > 0) {
+                    if (fd.selectedCadCodes.some(code => code.trim().toLowerCase() === product.cadCode.trim().toLowerCase())) {
+                        isEligible = true;
+                    }
+                }
             }
 
-            // Eligibility by Category
+            // --- Optional category filter ---
+            // Applies on top of the targeting mode above.
+            // Normalizes both sides to slug format so "Engagement Rings" == "engagement-rings".
             if (fd.discountCategory) {
-                const prodCat = (product.category && typeof product.category === 'object') ? product.category.value : product.category;
-                if (prodCat && prodCat.toLowerCase().trim() === fd.discountCategory.toLowerCase().trim()) {
-                    // still matching
+                const fdCatSlug = normalizeCategory(fd.discountCategory);
+                const prodRaw = (product.category && typeof product.category === 'object')
+                    ? product.category.value
+                    : product.category;
+                const prodCatSlug = normalizeCategory(prodRaw);
+
+                if (prodCatSlug && prodCatSlug === fdCatSlug) {
+                    // Category matches — keep isEligible as-is
                 } else if (fd.allowThisDiscount === 'selectProducts' && isEligible) {
-                    // Allow if product was specifically included
+                    // Product was explicitly selected — category filter is bypassed
+                } else if (fd.allowThisDiscount === 'cadCode' && isEligible) {
+                    // CAD-code targeted — category filter is bypassed
                 } else {
                     isEligible = false;
                 }
             }
 
-            if (isEligible) {
-                // Sensitivity to Natural vs Lab
-                const diamondType = product.diamondType || 'Natural';
-                const discountValue = (diamondType === 'Lab' || diamondType === 'Both') ? fd.labDiscount : fd.naturalDiscount;
+            if (!isEligible) continue;
 
-                let currentDiscount = 0;
-                if (fd.discountUnit === '%') {
-                    currentDiscount = (itemSubtotal * discountValue) / 100;
-                } else {
-                    currentDiscount = Math.min(discountValue * itemData.quantity, itemSubtotal);
-                }
+            // --- Pick correct discount value (Natural vs Lab) ---
+            // Use the user's selected diamond type from the cart item, NOT the product's diamondType field.
+            const selectedDiamondType = itemData.diamondDetails?.diamondType
+                || itemData.selectedVariant?.selectedOptions?.diamondType
+                || product.diamondType
+                || 'Natural';
+            const discountValue = selectedDiamondType === 'Lab' ? fd.labDiscount : fd.naturalDiscount;
 
-                if (currentDiscount > bestDiscountForThisItem) {
-                    bestDiscountForThisItem = currentDiscount;
-                    bestFD = { name: fd.discountName, amount: currentDiscount };
-                }
+            if (!discountValue || discountValue <= 0) continue;
+
+            // --- Calculate discount amount ---
+            let currentDiscount = 0;
+            const unit = (fd.discountUnit || '').trim();
+            if (unit === '%') {
+                currentDiscount = (itemSubtotal * discountValue) / 100;
+            } else {
+                // Flat $ amount per item — cap at item subtotal
+                currentDiscount = Math.min(discountValue * (itemData.quantity || 1), itemSubtotal);
+            }
+
+            if (currentDiscount > bestDiscountForThisItem) {
+                bestDiscountForThisItem = currentDiscount;
+                bestFD = { name: fd.discountName, amount: currentDiscount };
             }
         }
 

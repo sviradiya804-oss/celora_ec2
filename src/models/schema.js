@@ -1777,20 +1777,23 @@ const schemas = {
     // Category-wise like 'Engagement Rings', etc.
     discountCategory: { type: String, enum: ['Engagement Rings', 'Wedding Bands', 'Earrings', 'Bracelet', 'Pendant', 'Diamond'] },
 
-    // Allow for all or selected products
+    // Allow for all, selected products, or CAD code targeting
     allowThisDiscount: {
       type: String,
-      enum: ['all', 'selectProducts'],
+      enum: ['all', 'selectProducts', 'cadCode'],
       required: true
     },
 
-    // Array of product ObjectIds
+    // Array of product ObjectIds (used when allowThisDiscount === 'selectProducts')
     selectedProductIds: [
       {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'jewelry'
       }
     ],
+
+    // Array of CAD codes (used when allowThisDiscount === 'cadCode')
+    selectedCadCodes: [{ type: String }],
 
     // Display fields
     discountName: { type: String, required: true },
