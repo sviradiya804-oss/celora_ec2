@@ -235,7 +235,16 @@ router.get('/', protect, async (req, res) => {
         isDelivered: !!order.progress?.delivered?.date,
         canTrack: !!order.progress?.outForDelivery?.trackingId,
         // Include first product image as order thumbnail
-        thumbnail: order.products?.[0]?.imageUrl || order.products?.[0]?.productDetails?.images?.[0] || null
+        thumbnail: order.products?.[0]?.imageUrl || order.products?.[0]?.productDetails?.images?.[0] || null,
+        // Sub-orders summary for list view
+        subOrders: (order.subOrders || []).map(sub => ({
+          subOrderId: sub.subOrderId,
+          status: sub.status,
+          productName: sub.productDetails?.title || sub.productDetails?.name,
+          imageUrl: sub.imageUrl,
+          priceAtTime: sub.priceAtTime
+        })),
+        subOrderCount: order.subOrders?.length || 0
       };
     });
 
@@ -444,6 +453,20 @@ router.get('/:orderId', protect, async (req, res) => {
         currency: order.paymentDetails.currency || order.currency || 'USD',
         paidAt: order.paymentDetails.createdOn || order.createdOn
       } : null,
+
+      // Sub-orders — one per item, each with its own status & progress
+      subOrders: (order.subOrders || []).map(sub => ({
+        subOrderId: sub.subOrderId,
+        status: sub.status,
+        productId: sub.productId,
+        quantity: sub.quantity,
+        priceAtTime: sub.priceAtTime,
+        imageUrl: sub.imageUrl,
+        productDetails: sub.productDetails,
+        progress: sub.progress || {},
+        engravingDetails: sub.engravingDetails
+      })),
+      hasSubOrders: Array.isArray(order.subOrders) && order.subOrders.length > 0,
 
       // Additional info
       invoiceUrl: order.invoicePath,

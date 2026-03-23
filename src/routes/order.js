@@ -560,4 +560,112 @@ router.post('/send-status-email', async (req, res) => {
   }
 });
 
+// ─── Sub-order routes ─────────────────────────────────────────────────────────
+
+// GET /:orderId/suborders — list all sub-orders for a main order
+router.get('/:orderId/suborders', async (req, res) => {
+  try {
+    const order = await Order.findOne({ orderId: req.params.orderId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    res.json({
+      success: true,
+      orderId: order.orderId,
+      mainStatus: order.status,
+      subOrders: order.subOrders || []
+    });
+  } catch (error) {
+    console.error('Error fetching sub-orders:', error);
+    res.status(500).json({ error: 'Failed to fetch sub-orders', details: error.message });
+  }
+});
+
+// PUT /:orderId/suborder/:subOrderId/status — update one sub-order's status
+// Also auto-updates the main order:
+//   • If ALL sub-orders are Delivered → main order → Delivered
+//   • Otherwise main order stays as-is (managed separately via /:orderId/status)
+router.put('/:orderId/suborder/:subOrderId/status', async (req, res) => {
+  try {
+    const { orderId, subOrderId } = req.params;
+    const {
+      newStatus,
+      images = [],
+      trackingId,
+      trackingLink
+    } = req.body;
+
+    const VALID_STATUSES = ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'];
+    if (!newStatus || !VALID_STATUSES.includes(newStatus)) {
+      return res.status(400).json({
+        error: `newStatus is required and must be one of: ${VALID_STATUSES.join(', ')}`
+      });
+    }
+
+    const order = await Order.findOne({ orderId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    const subOrder = order.subOrders.find(s => s.subOrderId === subOrderId);
+    if (!subOrder) return res.status(404).json({ error: 'Sub-order not found' });
+
+    // Update sub-order status
+    subOrder.status = newStatus;
+
+    // Update sub-order progress timestamps (mirrors main order progress logic)
+    const now = new Date();
+    if (!subOrder.progress) subOrder.progress = {};
+
+    switch (newStatus) {
+      case 'Confirmed':
+        subOrder.progress.confirmed = { date: now, confirmedImages: images };
+        break;
+      case 'Manufacturing':
+        subOrder.progress.manufacturing = { date: now, manufacturingImages: images };
+        break;
+      case 'Quality Assurance':
+        subOrder.progress.qualityAssurance = { date: now, qualityAssuranceImages: images };
+        break;
+      case 'Out For Delivery':
+        subOrder.progress.outForDelivery = {
+          date: now,
+          outForDeliveryImages: images,
+          trackingId: trackingId || '',
+          trackingLink: trackingLink || ''
+        };
+        break;
+      case 'Delivered':
+        subOrder.progress.delivered = { date: now };
+        break;
+    }
+
+    // Auto-update main order status:
+    // If every sub-order is Delivered → main order becomes Delivered
+    const allDelivered = order.subOrders.every(s => s.status === 'Delivered');
+    if (allDelivered) {
+      order.status = 'Delivered';
+    }
+
+    order.updatedOn = new Date();
+    await order.save();
+
+    res.json({
+      success: true,
+      message: `Sub-order ${subOrderId} updated to ${newStatus}`,
+      mainOrderStatus: order.status,
+      subOrder: {
+        subOrderId: subOrder.subOrderId,
+        status: subOrder.status,
+        progress: subOrder.progress
+      },
+      allSubOrders: order.subOrders.map(s => ({
+        subOrderId: s.subOrderId,
+        status: s.status,
+        productId: s.productId
+      }))
+    });
+  } catch (error) {
+    console.error('Error updating sub-order status:', error);
+    res.status(500).json({ error: 'Failed to update sub-order status', details: error.message });
+  }
+});
+
 module.exports = router;
