@@ -102,7 +102,22 @@ async function enrichProductData(product, index) {
     // Include metal/variation selection if available
     selectedMetal: existingDetails.selectedMetal || prodDoc?.selectedMetal,
     selectedVariation: existingDetails.selectedVariation || prodDoc?.selectedVariation,
-    cadCode: existingDetails.cadCode || prodDoc?.cadCode
+    cadCode: existingDetails.cadCode || prodDoc?.cadCode,
+    // NEW: Product details from order snapshot
+    metalType: existingDetails.metalType || prodDoc?.metalType || '-',
+    ringSize: existingDetails.ringSize || prodDoc?.ringSize || '-',
+    packagingType: existingDetails.packagingType || prodDoc?.packagingType || '-',
+    estimatedDeliveryDays: existingDetails.estimatedDeliveryDays || prodDoc?.estimatedDeliveryDays || 5,
+    // Diamond/Stone details
+    diamondDetails: existingDetails.diamondDetails || {
+      shape: prodDoc?.shape || '-',
+      diamondType: prodDoc?.diamondType || '-',
+      cut: prodDoc?.cut || '-',
+      clarity: prodDoc?.clarity || '-',
+      caratSize: prodDoc?.caratSize || '-',
+      color: prodDoc?.color || '-',
+      priceWithMargin: prodDoc?.priceWithMargin || '-'
+    }
   };
 }
 
@@ -472,7 +487,9 @@ router.get('/:orderId', protect, async (req, res) => {
       invoiceUrl: order.invoicePath,
       hasInvoice: !!order.invoicePath,
       customerNotes: order.customerNotes || order.notes,
-      specialInstructions: order.specialInstructions
+      specialInstructions: order.specialInstructions,
+      estimatedDeliveryDays: order.estimatedDeliveryDays || 5,
+      expectedDeliveryDate: order.expectedDeliveryDate
     };
 
     res.json({
