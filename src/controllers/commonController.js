@@ -1932,9 +1932,19 @@ exports.find = async (req, res, next) => {
 
         // Set up distinct unwind paths since arrays are nested differently
         const unwindPaths = [];
+        let priceAggField = priceFieldAgg; // the field to min/max against
+        let colorMatchStage = null;
+
         if (priceFieldAgg.includes('addedDiamonds')) {
           unwindPaths.push({ $unwind: "$addedDiamonds.selectedDiamonds" });
           unwindPaths.push({ $unwind: "$addedDiamonds.selectedDiamonds.metalPricing" });
+          // Prices for both Natural and Lab variations live in priceNatural.
+          // Scope the aggregation to the correct variation by color.
+          priceAggField = 'addedDiamonds.selectedDiamonds.metalPricing.priceNatural';
+          const isLabAgg = priceFieldAgg.endsWith('Lab') || (query.diamondType || '').toLowerCase() === 'lab';
+          colorMatchStage = isLabAgg
+            ? { 'addedDiamonds.selectedDiamonds.color': { $regex: /\(LC\)/i } }
+            : { 'addedDiamonds.selectedDiamonds.color': { $not: /\(LC\)/i } };
         } else {
           unwindPaths.push({ $unwind: "$pricing.metalPricing" });
         }
@@ -1942,12 +1952,13 @@ exports.find = async (req, res, next) => {
         const priceAgg = await Model.aggregate([
           { $match: filterQuery },
           ...unwindPaths,
-          { $match: { [`${priceFieldAgg}`]: { $gt: 0 } } }, // Exclude zero/uncomputed prices
+          ...(colorMatchStage ? [{ $match: colorMatchStage }] : []),
+          { $match: { [`${priceAggField}`]: { $gt: 0 } } }, // Exclude zero/uncomputed prices
           {
             $group: {
               _id: null,
-              min: { $min: `$${priceFieldAgg}` },
-              max: { $max: `$${priceFieldAgg}` }
+              min: { $min: `$${priceAggField}` },
+              max: { $max: `$${priceAggField}` }
             }
           }
         ]);
@@ -1974,12 +1985,20 @@ exports.find = async (req, res, next) => {
 
         // Find which base array to elemMatch over
         if (priceField.includes('addedDiamonds')) {
+          // Both Natural and Lab prices are stored in the `priceNatural` key.
+          // Natural variations have color "(DR)", Lab variations have color "(LC)".
+          // We must scope the $elemMatch to the correct variation so that a Lab
+          // price entry doesn't satisfy a Natural price filter and vice versa.
+          const isLabPrice = priceField.endsWith('Lab') || (query.diamondType || '').toLowerCase() === 'lab';
+          const colorFilter = isLabPrice
+            ? { color: { $regex: /\(LC\)/i } }   // Lab diamond variation
+            : { color: { $not: /\(LC\)/i } };      // Natural diamond variation (anything not LC)
+
           filterQuery['addedDiamonds.selectedDiamonds'] = {
             $elemMatch: {
+              ...colorFilter,
               metalPricing: {
-                $elemMatch: {
-                  [priceField.endsWith('Lab') ? 'priceLab' : 'priceNatural']: range
-                }
+                $elemMatch: { priceNatural: range }  // always priceNatural — priceLab doesn't exist in DB
               }
             }
           };

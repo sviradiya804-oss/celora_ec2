@@ -95,7 +95,26 @@ const schemas = {
           cadCode: { type: String },
           slug: { type: String },           // SEO slug for product URL
           images: { type: [String] },
-          selectedVariant: { type: mongoose.Schema.Types.Mixed }
+          selectedVariant: { type: mongoose.Schema.Types.Mixed },
+          // Diamond/Stone Details
+          diamondDetails: {
+            stock_id: { type: String },      // Custom diamond stock ID
+            shape: { type: String },
+            diamondType: { type: String },
+            carats: { type: Number },        // Carat weight
+            caratSize: { type: String },     // Carat size range
+            cut: { type: String },
+            clarity: { type: String },
+            clar: { type: String },          // Clarity abbreviation from inventory
+            color: { type: String },
+            col: { type: String },           // Color abbreviation from inventory
+            lab: { type: String },           // Lab certification (IGI, GIA) or true/false
+            price: { type: Number },         // Base price
+            priceWithMargin: { type: Number }, // Markup price
+            markup_price: { type: Number }   // Customer-facing price
+          },
+          estimatedDeliveryDays: { type: Number },
+          packagingType: { type: String }
         },
         // Engraving Details for this product
         engravingDetails: {
@@ -167,7 +186,26 @@ const schemas = {
           cadCode: { type: String },
           slug: { type: String },           // SEO slug for product URL
           images: { type: [String] },
-          selectedVariant: { type: mongoose.Schema.Types.Mixed }
+          selectedVariant: { type: mongoose.Schema.Types.Mixed },
+          // Diamond/Stone Details
+          diamondDetails: {
+            stock_id: { type: String },      // Custom diamond stock ID
+            shape: { type: String },
+            diamondType: { type: String },
+            carats: { type: Number },        // Carat weight
+            caratSize: { type: String },     // Carat size range
+            cut: { type: String },
+            clarity: { type: String },
+            clar: { type: String },          // Clarity abbreviation from inventory
+            color: { type: String },
+            col: { type: String },           // Color abbreviation from inventory
+            lab: { type: String },           // Lab certification (IGI, GIA) or true/false
+            price: { type: Number },         // Base price
+            priceWithMargin: { type: Number }, // Markup price
+            markup_price: { type: Number }   // Customer-facing price
+          },
+          estimatedDeliveryDays: { type: Number },
+          packagingType: { type: String }
         },
         engravingDetails: {
           hasEngraving: { type: Boolean, default: false },
@@ -230,6 +268,7 @@ const schemas = {
     }, // e.g., 'Credit Card', 'PayPal', etc.
     orderedOn: { type: Date, default: Date.now },
     expectedDeliveryDate: { type: Date }, // Computed at checkout: now + max(estimatedDeliveryDays across items)
+    estimatedDeliveryDays: { type: Number }, // Easy access for frontend - number of days until delivery
     status: {
       type: String,
       enum: ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'],
@@ -2497,13 +2536,17 @@ const schemas = {
         quantity: { type: Number, default: 1 },
         // Diamond selected for this jewelry item (from jewelry's addedDiamonds / pricing config)
         diamondDetails: {
+          stock_id: { type: String },        // Custom diamond stock ID
           shape: { type: String },
+          carats: { type: Number },          // Allow both "carat" and "carats"
           carat: { type: Number },
+          col: { type: String },             // Color from inventory
+          clar: { type: String },            // Clarity from inventory
           cut: { type: String },
           clarity: { type: String },
           color: { type: String },
-          lab: { type: Boolean },            // true = Lab, false = Natural
-          diamondType: { type: String, enum: ['Natural', 'Lab'] },
+          lab: { type: String },             // Can be boolean string ("true"/"false"), certification lab ("IGI", "GIA"), or Boolean
+          diamondType: { type: String },     // "Natural", "Lab", etc.
           price: { type: Number },           // base diamond cost
           markup_price: { type: Number }     // customer-facing price after markup
         },

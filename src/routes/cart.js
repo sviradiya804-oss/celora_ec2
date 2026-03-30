@@ -267,6 +267,30 @@ router.post("/add", async (req, res) => {
     // Accept both 'productId' and '_id' parameter names for flexibility
     productId = productId || _id;
 
+    // ─── Transform diamondDetails to fix boolean casting issues ───────────────────
+    // Frontend may send lab as empty string "", but schema expects boolean
+    if (diamondDetails) {
+      const diamondType = diamondDetails.diamondType || '';
+      const isLabGrown = diamondType.toLowerCase().includes('lab');
+      
+      // Convert empty string to proper boolean
+      if (diamondDetails.lab === '' || diamondDetails.lab === null || diamondDetails.lab === undefined) {
+        diamondDetails.lab = isLabGrown;
+      }
+      
+      // Ensure all numeric fields are proper numbers
+      if (diamondDetails.carats !== undefined && diamondDetails.carats !== null) {
+        diamondDetails.carats = Number(diamondDetails.carats) || 0;
+      }
+      if (diamondDetails.price !== undefined && diamondDetails.price !== null) {
+        diamondDetails.price = Number(diamondDetails.price) || 0;
+      }
+      if (diamondDetails.markup_price !== undefined && diamondDetails.markup_price !== null) {
+        diamondDetails.markup_price = Number(diamondDetails.markup_price) || 0;
+      }
+    }
+    // ─────────────────────────────────────────────────────────────────────────────
+
     console.log("Received productId:", productId);
 
     if (!productId) {
@@ -483,7 +507,31 @@ router.put("/update", async (req, res) => {
 
     item.quantity = quantity;
     if (engravingOptions) item.engravingOptions = engravingOptions;
-    if (diamondDetails) item.diamondDetails = diamondDetails;
+    
+    // Transform diamondDetails to fix boolean casting issues
+    if (diamondDetails) {
+      const diamondType = diamondDetails.diamondType || '';
+      const isLabGrown = diamondType.toLowerCase().includes('lab');
+      
+      // Convert empty string to proper boolean
+      if (diamondDetails.lab === '' || diamondDetails.lab === null || diamondDetails.lab === undefined) {
+        diamondDetails.lab = isLabGrown;
+      }
+      
+      // Ensure all numeric fields are proper numbers
+      if (diamondDetails.carats !== undefined && diamondDetails.carats !== null) {
+        diamondDetails.carats = Number(diamondDetails.carats) || 0;
+      }
+      if (diamondDetails.price !== undefined && diamondDetails.price !== null) {
+        diamondDetails.price = Number(diamondDetails.price) || 0;
+      }
+      if (diamondDetails.markup_price !== undefined && diamondDetails.markup_price !== null) {
+        diamondDetails.markup_price = Number(diamondDetails.markup_price) || 0;
+      }
+      
+      item.diamondDetails = diamondDetails;
+    }
+    
     await cart.save();
 
     res.json({ message: "Quantity updated", cart });
@@ -1867,6 +1915,7 @@ router.post("/checkout", async (req, res) => {
         const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
 
         // Accumulate max delivery days from product config (default 5 if not set)
+        // Fully dynamic: uses whatever value is in the database for this product
         const productDeliveryDays = product.estimatedDeliveryDays || 5;
         if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
 
@@ -1877,10 +1926,25 @@ router.post("/checkout", async (req, res) => {
           images: product.images || [],
           category: product.category,
           material: product.material,
+          metalType: product.metalType || product.metal || '-',
           price: itemPrice,
           cadCode: product.cadCode,
           slug: product.slug || null,        // SEO slug for product URL
-          selectedVariant: item.selectedVariant
+          selectedVariant: item.selectedVariant,
+          // Diamond/Stone Details
+          diamondDetails: {
+            shape: product.shape || item.selectedVariant?.shape || '-',
+            diamondType: product.diamondType || item.selectedVariant?.diamondType || '-',
+            cut: product.cut || item.selectedVariant?.cut || '-',
+            clarity: product.clarity || item.selectedVariant?.clarity || '-',
+            caratSize: product.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+            color: product.color || item.selectedVariant?.color || '-',
+            priceWithMargin: item.selectedVariant?.priceWithMargin || itemPrice || '-'
+          },
+          // Additional Details
+          ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+          estimatedDeliveryDays: productDeliveryDays,
+          packagingType: product.packagingType || '-'
         };
 
         // Legacy products array — kept for backwards compatibility
@@ -1926,6 +1990,7 @@ router.post("/checkout", async (req, res) => {
       discount: discountAmount,
       coupon: cart.coupon || null,
       expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       shippingDetails: parsedShippingDetails || {
         estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
@@ -2225,13 +2290,47 @@ router.post("/checkout-with-payment", async (req, res) => {
       const itemTotal = itemPrice * item.quantity;
       subtotal += itemTotal;
 
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product.estimatedDeliveryDays || 5;
+      
+      // Build complete product details snapshot
+      const productDetails = {
+        title: product.title || product.name,
+        name: product.name || product.title,
+        description: product.description,
+        images: product.images || [],
+        category: product.category,
+        material: product.material,
+        metalType: product.metalType || product.metal || '-',
+        cadCode: product.cadCode,
+        slug: product.slug || null,
+        // Diamond/Stone Details
+        diamondDetails: {
+          shape: product.shape || item.selectedVariant?.shape || '-',
+          diamondType: product.diamondType || item.selectedVariant?.diamondType || '-',
+          cut: product.cut || item.selectedVariant?.cut || '-',
+          clarity: product.clarity || item.selectedVariant?.clarity || '-',
+          caratSize: product.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+          color: product.color || item.selectedVariant?.color || '-',
+          priceWithMargin: item.selectedVariant?.priceWithMargin || itemPrice || '-'
+        },
+        // Additional Details
+        ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+        estimatedDeliveryDays: productDeliveryDays,
+        packagingType: product.packagingType || '-'
+      };
+
+      const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
+
       orderProducts.push({
         productId: item.productId,
         quantity: item.quantity,
         price: itemPrice,
         total: itemTotal,
         selectedVariant: item.selectedVariant,
-        engravingOptions: item.engravingOptions
+        engravingOptions: item.engravingOptions,
+        imageUrl: firstImage,
+        productDetails: productDetails
       });
     }
 
@@ -2396,16 +2495,48 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
+    // === BUILD SUB-ORDERS ===
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5; // default
+    for (const item of orderProducts) {
+      const product = await Jewelry.findById(item.productId).lean();
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
+      
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
+      orderSubOrders.push({
+        subOrderId: require('uuid').v1(),
+        productId: item.productId,
+        quantity: item.quantity,
+        type: product?.type || 'Premade',
+        priceAtTime: item.price || item.priceAtTime,
+        imageUrl: item.imageUrl,
+        productDetails: item.productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
+    }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     // === ORDER CREATION ===
 
     const order = new Order({
       orderId: require('uuid').v1(),
       customer: userId,
       products: orderProducts,
+      subOrders: orderSubOrders,
       total: total,
       subtotal: subtotal,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       paymentDetails: {
         method: paymentMethod,
         stripePaymentIntentId: paymentIntentId,
@@ -3590,6 +3721,35 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
+    // === BUILD SUB-ORDERS ===
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5; // default
+    for (const item of updatedItems) {
+      const product = await Jewelry.findById(item.productId).lean();
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
+      
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
+      orderSubOrders.push({
+        subOrderId: require('uuid').v1(),
+        productId: item.productId,
+        quantity: item.quantity,
+        type: product?.type || 'Premade',
+        priceAtTime: item.priceAtTime,
+        imageUrl: item.imageUrl,
+        productDetails: item.productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
+    }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     // === CREATE ORDER ===
 
     const order = new Order({
@@ -3597,10 +3757,12 @@ router.post("/checkout-with-payment", async (req, res) => {
       referenceId: require('uuid').v1(),
       customer: userId,
       products: updatedItems,
+      subOrders: orderSubOrders,
       total: totalAmount,
       subtotal: subtotalAmount,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
       shippingDetails: shippingDetails || {
         estimatedDeliveryDays: 5,
         shippingMethod: 'Standard',
