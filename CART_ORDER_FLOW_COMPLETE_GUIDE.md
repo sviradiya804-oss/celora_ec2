@@ -1,444 +1,211 @@
-# Cart to Order Flow - Complete Admin & Frontend Guide
+# Cart to Order Flow - Simple Guide
 
-## 📋 Table of Contents
-1. [Cart Structure](#cart-structure)
-2. [Adding Items to Cart](#adding-items-to-cart)
-3. [Applying Discounts & Coupons](#applying-discounts--coupons)
-4. [Cart Summary & Calculations](#cart-summary--calculations)
-5. [Checkout Flow](#checkout-flow)
-6. [Order Creation](#order-creation)
-7. [Admin Operations](#admin-operations)
-8. [Cart Behaviors](#cart-behaviors)
-9. [API Endpoints](#api-endpoints)
+## 📋 Quick Overview
+
+**Cart** → Add Items → Apply Coupon → **Checkout** → Payment → **Order Created**
 
 ---
 
-## Cart Structure
+## 1️⃣ Cart - What is Stored?
 
-### Database Model
-```javascript
-{
-  _id: ObjectId,
-  cartId: String,           // Unique cart identifier (UUID v4)
-  sessionId: String,        // Session identifier for guest users
-  userId: ObjectId,         // Reference to User document
-  currency: String,         // "usd" or "inr" (default: "usd")
-  
-  // ITEMS ARRAY
-  items: [
-    {
-      itemId: String,       // Unique item ID (UUID v4)
-      productId: ObjectId,  // Reference to Jewelry product
-      quantity: Number,     // How many (default: 1)
-      priceAtTime: Number,  // Price locked at time of addition
-      
-      // PRODUCT VARIATIONS
-      selectedVariant: {
-        selectedOptions: {
-          shape: String|ObjectId,       // Diamond shape
-          metaldetail: String|ObjectId, // Metal type selected
-          ringsize: String,             // Ring size (e.g., "7", "8")
-          centerStone: Mixed            // Custom stone specs
-        },
-        customizations: Mixed           // Extra customizations
-      },
-      
-      // DIAMOND/CUSTOM DETAILS
-      diamondDetails: {
-        stock_id: String,        // Custom diamond ID
-        shape: String,           // Shape name
-        carats: Number,          // Carat weight
-        carat: Number,           // (alternative field)
-        col: String,             // Color grade
-        clar: String,            // Clarity grade
-        cut: String,
-        clarity: String,
-        color: String,
-        lab: String,             // Lab certification (IGI, GIA, or boolean)
-        diamondType: String,     // "Natural", "Lab", etc.
-        price: Number,           // Diamond base price
-        markup_price: Number     // Customer-facing price
-      },
-      
-      // ENGRAVING
-      engravingOptions: {
-        engravingText: String,   // Text to engrave
-        font: String             // Font style
-      },
-      
-      // PACKAGING
-      packaging: ObjectId,       // Packaging product reference
-      
-      // CREATION
-      createdOn: Date,
-      updatedOn: Date
-    }
-  ],
-  
-  // DISCOUNT/COUPON
-  coupon: {
-    code: String,            // Coupon code
-    discount: Number         // Discount amount
-  },
-  
-  // UTM TRACKING
-  utm: {
-    source: String,
-    medium: String,
-    campaign: String,
-    term: String,
-    content: String
-  },
-  
-  // ANALYTICS
-  tracking: {
-    ip: String,
-    userAgent: String,
-    referrer: String
-  },
-  
-  // NOTES
-  notes: String,             // Special instructions
-  
-  // STATUS
-  isCheckedOut: Boolean,                    // Marked after successful payment
-  pendingCheckoutSessionId: String,         // Stripe session ID if pending
-  
-  // METADATA
-  createdOn: Date,
-  updatedOn: Date
-}
+```
+CART CONTAINS:
+├─ cartId (unique ID)
+├─ userId (who owns it)
+├─ currency (USD or INR)
+├─ items (products added)
+│  └─ Each item has:
+│     ├─ productId (which product)
+│     ├─ quantity (how many)
+│     ├─ price (locked when added)
+│     ├─ variations (metal, ring size, diamond specs)
+│     └─ engraving (if any)
+├─ coupon (discount code applied)
+└─ status (checked out or not)
+```
+
+**Simple Example:**
+```
+Cart ID: cart-123
+User: john@example.com
+Currency: USD
+
+Items in Cart:
+  1. Diamond Pendant ($6,387) × 1 = $6,387
+  2. Diamond Bracelet ($1,210) × 1 = $1,210
+
+Subtotal: $7,597
+Coupon (SAVE20): -$1,519
+Tax (18%): +$1,100
+TOTAL: $7,178
 ```
 
 ---
 
-## Adding Items to Cart
+## 2️⃣ Adding Items to Cart - Simple Steps
 
-### Step 1: Frontend sends cart item
-
+### What to Send from Frontend:
 ```json
 {
   "productId": "507f1f77bcf86cd799439011",
   "quantity": 1,
-  "selectedVariant": {
-    "selectedOptions": {
-      "metaldetail": "18K Yellow Gold",
-      "ringsize": "7"
-    }
-  },
-  "diamondDetails": {
-    "shape": "Round",
-    "carats": 1.5,
-    "color": "D",
-    "clarity": "VS1",
-    "lab": false,
-    "diamondType": "Natural"
-  }
+  "metalType": "18K Gold",           // Optional: which metal
+  "ringSize": "7",                   // Optional: ring size
+  "diamondShape": "Round",           // Optional: diamond shape
+  "carats": 1.5                      // Optional: carat weight
 }
 ```
 
-### Step 2: Backend adds to cart
+### What Happens:
+1. ✅ Check if product exists
+2. ✅ Get product price
+3. ✅ Add custom variations if any
+4. ✅ Save to cart
+5. ✅ Send back updated cart
 
-**Endpoint:** `POST /api/cart/add-item`
-
-```javascript
-// CODE FLOW
-1. Validate product exists
-2. Get product pricing (base price + variant markup + diamond markup)
-3. Create cart item object with:
-   - itemId: UUID v4
-   - productId, quantity, priceAtTime
-   - selectedVariant (normalized)
-   - diamondDetails (cleaned)
-   - engravingOptions (if provided)
-   - packaging (if selected)
-4. 
-5. Push to cart.items array
-6. Update timestamps
-7. Return updated cart
+### What You Get Back:
 ```
+Success! Item added.
 
-### Step 3: Response
-
-```json
-{
-  "success": true,
-  "cart": {
-    "cartId": "abc-123-def-456",
-    "currency": "usd",
-    "items": [
-      {
-        "itemId": "item-uuid-1",
-        "productDetails": {
-          "title": "Brilliance Solitaire Diamond Pendant",
-          "price": 6387,
-          "images": ["img1.jpg", "img2.jpg"],
-          "slug": "brilliance-solitaire-diamond-pendant"
-        },
-        "quantity": 1,
-        "priceAtTime": 6387,
-        "itemTotal": 6387
-      }
-    ],
-    "cartSummary": {
-      "totalItems": 1,
-      "subtotal": 6387,
-      "tax": 0,      // Calculated at checkout
-      "total": 6387
-    }
-  }
-}
+Cart now has:
+- 1 Diamond Pendant ($6,387)
+- Subtotal: $6,387
+- Total: $6,387
 ```
 
 ---
 
-## Applying Discounts & Coupons
+## 3️⃣ Coupons & Discounts
 
-### Coupon Types
+### Types of Discounts:
 
-#### 1. Flat Discount (Fixed Amount)
-```javascript
-{
-  code: "SAVE100",
-  type: "flat",
-  discountAmount: 100,
-  minCartValue: 500,
-  currency: "usd",
-  maxUses: 100,
-  usedCount: 45,
-  isActive: true
-}
+**1. Flat Discount** (Fixed amount)
+```
+Code: SAVE100
+✓ Save fixed $100
+✓ Works: Subtotal $500+
+
+Subtotal: $1000
+Discount: -$100
+Total: $900
 ```
 
-**Calculation:**
+**2. Percentage Discount** (Percent off)
 ```
-Subtotal = $1000
-Discount = $100 (fixed)
-Total = $900
+Code: SAVE20
+✓ Save 20% of total
+✓ Works: Subtotal $200+
+
+Subtotal: $1000
+Discount: -$200 (20% off)
+Total: $800
 ```
 
-#### 2. Percentage Discount
-```javascript
-{
-  code: "SAVE20",
-  type: "percentage",
-  discountPercentage: 20,    // 20%
-  minCartValue: 200,
-  currency: "usd"
-}
+**3. Category Discount** (Specific product type)
+```
+Code: RING15
+✓ 15% off rings only
+✓ Does NOT apply to earrings/bracelets
+
+Cart:
+- Ring A: $500 (apply 15% = -$75) ✓
+- Earrings B: $300 (no discount) ✗
+
+Total Discount: $75
 ```
 
-**Calculation:**
-```
-Subtotal = $1000
-Discount = $1000 × 20% = $200
-Total = $800
-```
+### How to Apply Coupon:
 
-#### 3. Category-Specific Discount
-```javascript
-{
-  code: "RING15",
-  type: "category",
-  category: "Rings",
-  discountPercentage: 15,
-  applicableCategories: ["Rings", "Engagement"]
-}
-```
-
-**Calculation:**
-```
-Subtotal {
-  Rings: $500 (apply 15% = -$75)
-  Earrings: $300 (no discount)
-}
-Total Discount = $75
-Final Total = $725
-```
-
-#### 4. CAD Code Targeting
-```javascript
-{
-  code: "DIAMOND10",
-  type: "cadcode",
-  cadCode: "8401",           // Target specific CAD code
-  discountPercentage: 10
-}
-```
-
-### Applying Coupon to Cart
-
-**Endpoint:** `POST /api/cart/apply-coupon`
-
+**Frontend sends:**
 ```json
 {
-  "sessionId": "session-123",
-  "userId": "user-456",
   "couponCode": "SAVE20"
 }
 ```
 
-**Backend Logic:**
-```javascript
-1. Find coupon in database
-2. Validate:
-   - Is coupon active?
-   - Is use limit not exceeded?
-   - Is it correct currency?
-   - Is cart subtotal >= minCartValue?
-3. Determine discount type:
-   a) FLAT: Deduct fixed amount
-   b) PERCENTAGE: Calculate percentage of subtotal
-   c) CATEGORY: Filter cart items by category, apply discount to matching items
-   d) CADCODE: Filter by product CAD code, apply discount
-4. Calculate total discount amount
-5. Store in cart.coupon:
-   {
-     code: "SAVE20",
-     discount: 200
-   }
-6. Update cart
-```
+**Backend:**
+1. Check if coupon exists
+2. Check if coupon is active
+3. Check if cart qualifies (minimum amount, category match, etc.)
+4. Calculate discount amount
+5. Update cart
 
 **Response:**
-```json
-{
-  "success": true,
-  "coupon": {
-    "code": "SAVE20",
-    "type": "percentage",
-    "discount": 200
-  },
-  "cartSummary": {
-    "subtotal": 1000,
-    "discount": -200,
-    "discountPercentage": 20,
-    "total": 800
-  }
-}
+```
+Coupon Applied! ✓
+
+Code: SAVE20
+Type: Percentage (20% off)
+Discount: -$200
+
+New Total: $800 (was $1000)
 ```
 
-### Removing Coupon
+### Remove Coupon:
 
-**Endpoint:** `POST /api/cart/remove-coupon`
+Just send "remove coupon" request → discount goes away → total updates.
 
-```javascript
-// Sets cart.coupon = null
-// Recalculates totals without discount
+---
 
-{
-  "success": true,
-  "cartSummary": {
-    "subtotal": 1000,
-    "discount": 0,
-    "total": 1000
-  }
-}
+## 4️⃣ Cart Math - How Prices Are Calculated
+
+### Simple Formula:
+
+```
+STEP 1: Add up all items
+  Product 1: $6,387 × 1 = $6,387
+  Product 2: $1,210 × 1 = $1,210
+  SUBTOTAL = $7,597
+
+STEP 2: Apply coupon discount
+  IF SAVE20 coupon:
+    Discount = $7,597 × 20% = $1,519
+  ELSE:
+    Discount = 0
+
+STEP 3: Add tax (only at checkout)
+  Tax = (Subtotal - Discount) × 18%
+      = ($7,597 - $1,519) × 18%
+      = $6,078 × 18%
+      = $1,094
+
+STEP 4: Final total
+  TOTAL = Subtotal - Discount + Tax
+        = $7,597 - $1,519 + $1,094
+        = $7,172
+```
+
+### What Frontend Sees:
+
+**In Cart:**
+```
+Subtotal: $7,597
+Discount: -$1,519 (SAVE20 coupon)
+─────────────────
+Subtotal After Discount: $6,078
+Tax: (calculated at checkout)
+─────────────────
+TOTAL WILL BE: ~$7,172
+```
+
+**At Checkout:**
+```
+Subtotal: $7,597
+Discount: -$1,519
+Tax (18%): +$1,094
+─────────────────
+TOTAL: $7,172
 ```
 
 ---
 
-## Cart Summary & Calculations
+## 5️⃣ Checkout - Creating an Order
 
-### Calculation Flow
+### Step 1: User Clicks "Pay Now"
 
-```
-1. GET PRODUCT PRICES
-   For each cart.items[i]:
-   - Find product in database
-   - Get base price
-   - Add variant markup (metal, ring size)
-   - Add diamond markup (if custom diamond)
-   - Apply exchangeRate (if currency = INR)
-   - Result: pricePerItem
-
-2. CALCULATE SUBTOTAL
-   For each item:
-   subtotal += pricePerItem × quantity
-
-3. APPLY COUPON DISCOUNT
-   If cart.coupon:
-     - Apply discount based on type
-     - Result: totalDiscount
-   Else:
-     - totalDiscount = 0
-
-4. CALCULATE TAX
-   tax = (subtotal - totalDiscount) × taxRate
-   Note: Tax rate = 18% (GST) in India
-
-5. CALCULATE TOTAL
-   total = subtotal - totalDiscount + tax
-
-6. RETURN SUMMARY
-```
-
-### API Response
-
-**Endpoint:** `GET /api/cart/view-cart`
-
+Frontend sends card information:
 ```json
 {
-  "success": true,
-  "totalItems": 2,
-  "cart": {
-    "items": [
-      {
-        "itemId": "item-1",
-        "productDetails": {
-          "title": "Diamond Pendant",
-          "price": 6387,
-          "slug": "diamond-pendant"
-        },
-        "quantity": 2,
-        "priceAtTime": 6387,
-        "itemTotal": 12774
-      },
-      {
-        "itemId": "item-2",
-        "productDetails": {
-          "title": "Diamond Bracelet",
-          "price": 1210
-        },
-        "quantity": 1,
-        "priceAtTime": 1210,
-        "itemTotal": 1210
-      }
-    ],
-    "coupon": {
-      "code": "SAVE20",
-      "discount": 2796.8
-    },
-    "taxBreakdown": {
-      "taxRate": 0.18,
-      "taxableAmount": 11187.2,
-      "taxAmount": 2013.696
-    }
-  },
-  "cartSummary": {
-    "totalItems": 2,
-    "subtotal": 13984,
-    "discount": 2796.8,
-    "discountPercentage": 20,
-    "tax": 2013.696,
-    "total": 13200.896
-  }
-}
-```
-
----
-
-## Checkout Flow
-
-### Step 1: Initiate Checkout
-
-**Endpoint:** `POST /api/cart/checkout-with-payment`
-
-**Request:**
-```json
-{
-  "sessionId": "session-123",
-  "userId": "user-456",
   "cardNumber": "4242424242424242",
   "expiryMonth": "12",
   "expiryYear": "2025",
@@ -448,565 +215,307 @@ Final Total = $725
 }
 ```
 
-### Step 2: Validate Cart
-```javascript
-1. Find cart by sessionId/userId
-2. Verify cart is not already checked out
-3. Verify cart has items
-4. Calculate final summary (subtotal, tax, total)
-5. Verify payment amount > 0
-```
+### Step 2: Backend Validates Cart
 
-### Step 3: Create Stripe Charge
-```javascript
-1. Convert total to cents/paise:
-   - USD: total × 100
-   - INR: total × 100
-2. Create Stripe charge with:
-   - amount (in cents/paise)
-   - currency (usd/inr)
-   - source (token or card)
-   - metadata (cart info)
-3. Handle payment response:
-   - SUCCESS: Continue to Step 4
-   - FAILED: Return error, don't create order
-```
+✓ Cart exists and has items
+✓ Cart not already checked out
+✓ Total amount is valid
+
+### Step 3: Process Payment
+
+1. Convert total to cents: $7,172 → 717,200 cents
+2. Send to Stripe
+3. Get response: SUCCESS or FAILED
+
+**If FAILED:** Show error, don't create order
+**If SUCCESS:** Continue to Step 4
 
 ### Step 4: Create Order
 
-```javascript
-FOR EACH ITEM IN CART:
-  1. Fetch product from database
-  2. Build productDetails object:
-     {
-       title, name, description,
-       images[], imageUrl,
-       price, cadCode, slug,
-       category, material, metalType,
-       diamondDetails,
-       packaging, packagingType,
-       estimatedDeliveryDays
-     }
-  3. Create product order entry
-  4. Create suborder entry (for independent tracking)
+Backend takes everything from cart and converts it to an order:
 
-CREATE ORDER DOCUMENT:
-{
-  orderId: "ORD-{uuid}",
-  customer: userId,
-  products: [...],            // From cart items
-  subOrders: [...],           // One per product
-  subtotal: 13984,
-  discount: 2796.8,
-  total: 13200.896,
-  expectedDeliveryDate: Date,
-  estimatedDeliveryDays: maxDeliveryDays,
-  paymentStatus: "paid",
-  paymentDetails: {
-    paymentMethod: "card",
-    amountPaid: 13200.896,
-    currency: "usd",
-    stripeChargeId: "ch_1234567890",
-    cardChecksum: "4242"
-  },
-  status: "Confirmed",
-  billingAddress: {...},
-  shippingAddress: {...},
-  createdOn: Date
-}
+```
+From Cart:
+- Item 1: Diamond Pendant
+- Item 2: Diamond Bracelet
+- Coupon: SAVE20 (-$1,519)
+- Total: $7,172
 
-SAVE TO DATABASE
+Creates Order:
+✓ Order ID: ORD-123456
+✓ All items included
+✓ Discount applied
+✓ Payment proof stored
+✓ Delivery date calculated
 ```
 
-### Step 5: Mark Cart as Checked Out
-```javascript
-cart.isCheckedOut = true
-cart.save()
-```
+### Step 5: Response to User
 
-### Step 6: Return Response
 ```json
 {
   "success": true,
-  "order": {
-    "orderId": "ORD-abc-123-def-456",
-    "status": "Confirmed",
-    "total": 13200.896,
-    "currency": "usd",
-    "products": [
-      {
-        "title": "Diamond Pendant",
-        "quantity": 2,
-        "price": 6387,
-        "total": 12774
-      }
-    ],
-    "expectedDelivery": "2026-04-13",
-    "estimatedDeliveryDays": 14
-  },
-  "message": "Order created successfully"
+  "orderId": "ORD-123456",
+  "total": 7172,
+  "currency": "USD",
+  "estimatedDelivery": "April 13, 2026",
+  "message": "Order created! You will receive confirmation email."
 }
+```
+
+### Step 6: Mark Cart as Used
+
+Cart gets marked as "checked out" so user can't reuse it.
+
+---
+
+## 6️⃣ Order - What Gets Saved?
+
+### Order Contains:
+
+```
+ORDER DETAILS:
+├─ orderId: "ORD-123456"
+├─ customer: user ID
+├─ date: when ordered
+│
+├─ PRODUCTS (copied from cart):
+│  ├─ Product 1: Diamond Pendant
+│  │  ├─ Quantity: 1
+│  │  ├─ Price: $6,387
+│  │  ├─ Images: (full gallery)
+│  │  └─ Slug: "diamond-pendant"
+│  └─ Product 2: Diamond Bracelet
+│     ├─ Quantity: 1
+│     ├─ Price: $1,210
+│     └─ Images: (full gallery)
+│
+├─ PRICING:
+│  ├─ Subtotal: $7,597
+│  ├─ Discount: -$1,519
+│  ├─ Tax: +$1,094
+│  └─ Total: $7,172
+│
+├─ DELIVERY:
+│  ├─ Estimated Days: 14
+│  └─ Expected Date: April 13, 2026
+│
+├─ PAYMENT PROOF:
+│  ├─ Method: Card
+│  ├─ Amount Paid: $7,172
+│  ├─ Currency: USD
+│  ├─ Stripe ID: ch_xxxxx
+│  └─ Status: Paid
+│
+├─ ADDRESS:
+│  ├─ Billing Address
+│  └─ Shipping Address
+│
+├─ SUB-ORDERS (for tracking each item):
+│  ├─ SubOrder 1 (Diamond Pendant):
+│  │  ├─ Status: Pending
+│  │  ├─ Can be updated independently
+│  │  └─ Tracking: (updated when shipped)
+│  └─ SubOrder 2 (Diamond Bracelet):
+│     ├─ Status: Pending
+│     └─ Tracking: (updated when shipped)
+│
+└─ STATUS: Confirmed, Ready for Processing
 ```
 
 ---
 
-## Order Creation
+## 7️⃣ Admin Dashboard - Managing Orders
 
-### Order Structure
+### What Admin Can Do:
 
-```javascript
-order: {
-  orderId: "ORD-{uuid}",
-  referenceId: "{uuid}",
-  date: Date,
-  customer: ObjectId,          // User reference
-  
-  // PRODUCTS (from cart)
-  products: [
-    {
-      productId: ObjectId,
-      quantity: Number,
-      type: "Premade|Custom",
-      priceAtTime: Number,
-      imageUrl: String,
-      productDetails: {
-        title, name, description,
-        images[], imageUrl,
-        price, cadCode, slug,
-        category, material, metalType,
-        ringSize,
-        diamondDetails: {...},
-        packaging, packagingType,
-        estimatedDeliveryDays,
-        selectedVariant
-      },
-      engravingOptions: {...}
-    }
-  ],
-  
-  // SUBORDERS (one per product, independent tracking)
-  subOrders: [
-    {
-      subOrderId: "{uuid}",
-      productId: ObjectId,
-      quantity: Number,
-      type: "Premade|Custom",
-      priceAtTime: Number,
-      imageUrl: String,
-      productDetails: {...},
-      status: "Pending",
-      progress: {
-        confirmed: {...},
-        manufacturing: {...},
-        qualityAssurance: {...},
-        outForDelivery: {...},
-        delivered: {...}
-      }
-    }
-  ],
-  
-  // PRICING
-  subtotal: Number,
-  discount: Number,
-  total: Number,
-  
-  // DELIVERY
-  expectedDeliveryDate: Date,
-  estimatedDeliveryDays: Number,
-  
-  // PAYMENT
-  paymentStatus: "paid|pending|failed",
-  paymentDetails: {
-    paymentMethod: "card|affirm|paypal",
-    amountPaid: Number,
-    currency: "usd|inr",
-    stripeChargeId: String,
-    stripeSessionId: String,
-    cardChecksum: String
-  },
-  
-  // ADDRESS
-  billingAddress: {
-    firstName, lastName,
-    email, phone,
-    address, apartment,
-    city, state, zip, country
-  },
-  shippingAddress: {...},
-  
-  // STATUS
-  status: "Confirmed|Pending|Cancelled",
-  
-  // META
-  createdOn: Date,
-  createdBy: ObjectId,
-  updatedOn: Date,
-  updatedBy: ObjectId
-}
+#### 1. View All Orders
 ```
+Filter by:
+- Status (Pending, Confirmed, Shipped, Delivered)
+- Date (from/to)
+- Currency (USD, INR)
+- Search by order ID
 
----
-
-## Admin Operations
-
-### Admin Dashboard Operations
-
-#### 1. View Orders with Filters
-```
-GET /api/admin/orders
-Query Parameters:
-  - status: "Confirmed|Pending|Cancelled"
-  - paymentStatus: "paid|pending|failed"
-  - dateFrom: ISO date
-  - dateTo: ISO date
-  - currency: "usd|inr"
-  - page: 1
-  - limit: 20
-
-Response:
-  - Total count
-  - Filtered orders list
-  - Pagination info
+Shows: Order list with customer, total, date, status
 ```
 
 #### 2. Update Order Status
 ```
-PUT /api/admin/orders/{orderId}/status
-Body:
-  {
-    "newStatus": "Confirmed|Manufacturing|Shipped|Delivered",
-    "notes": "Order is being processed"
-  }
+Current: Pending
+Change to: Confirmed → Processing → Shipped → Delivered
 
-Updates:
-  - order.status
-  - order.updatedOn
-  - order.updatedBy (admin user ID)
-  - Sends notification to customer
+Auto-alerts: Customer gets email notification
 ```
 
-#### 3. Update SubOrder Status
+#### 3. Update Each Item Individually (SubOrder)
 ```
-PUT /api/admin/orders/{orderId}/suborder/{subOrderId}
-Body:
-  {
-    "status": "Confirmed|Manufacturing|QA|OutForDelivery|Delivered",
-    "progress": {
-      "confirmed": {
-        "date": Date,
-        "approvedBy": adminUserId,
-        "images": ["url1", "url2"]
-      }
-    },
-    "tracking": {
-      "trackingId": "TRACK-123",
-      "trackingLink": "https://..."
-    }
-  }
+Each product in order can be tracked separately:
 
-Updates:
-  - subOrder.status
-  - subOrder.progress (nested updates)
-  - subOrder.tracking (delivery info)
+Diamond Pendant:
+  Status: Manufacturing
+  Added Notes: "Setting the stone, will be ready in 3 days"
+
+Diamond Bracelet:
+  Status: Confirmed
+  Added Notes: "Waiting for materials"
+
+Both can have DIFFERENT statuses at same time!
 ```
 
-#### 4. Add Invoice/Document
+#### 4. Add Tracking Information
 ```
-PUT /api/admin/orders/{orderId}/documents
-Body:
-  {
-    "invoiceUrl": "https://...",
-    "packingSlipUrl": "https://...",
-    "shippingLabel": "https://..."
-  }
+When item ships, add:
+- Tracking ID: "TRACK-123456"
+- Tracking Link: "https://track.com?id=123"
+- Carrier: "FedEx"
+- Estimated Delivery: "April 12"
+
+Customer sees tracking link in order details
 ```
 
 #### 5. Update Delivery Date
 ```
-PUT /api/admin/orders/{orderId}/delivery
-Body:
-  {
-    "estimatedDeliveryDays": 21,
-    "expectedDeliveryDate": "2026-04-20",
-    "reason": "Custom design requires extra time"
-  }
+If delayed:
+- Change estimated delivery date
+- Add reason (e.g., "Custom work takes longer")
+- Customer gets notified
 ```
 
-#### 6. Apply Manual Discount to Existing Order
+#### 6. Apply Manual Discount
 ```
-PUT /api/admin/orders/{orderId}/discount
-Body:
-  {
-    "manualDiscountAmount": 500,
-    "reason": "Customer service adjustment",
-    "adminNotes": "Scratch on setting"
-  }
-
-Recalculates:
-  - order.total
-  - Tax if needed
-  - Sends updated invoice to customer
+Issue found with ring (small scratch)?
+Admin can:
+- Add manual discount: -$500
+- Add note: "Discount for small scratch on setting"
+- Recalculate total
+- Send updated invoice to customer
 ```
 
 #### 7. Refund Order
 ```
-POST /api/admin/orders/{orderId}/refund
-Body:
-  {
-    "refundAmount": 13200.896,
-    "reason": "Customer requested refund",
-    "refundToSource": true
-  }
+Customer wants refund?
+Admin can:
+1. Process refund to original card
+2. Mark order as "Refunded"
+3. System sends automated email to customer
 
-Process:
-  - Refund amount to original payment method (Stripe)
-  - Update order.paymentStatus = "refunded"
-  - Create refund record
-  - Send notification to customer
+Total refunded: Full amount or partial
 ```
 
 ---
 
-## Cart Behaviors
+## 8️⃣ Cart Behaviors - How It Works
 
-### Behavior 1: Duplicate Item Addition
-**Scenario:** User adds same product with same variations twice
-
-```
-Before:
-items: [
-  { itemId: "item-1", productId: "prod-A", quantity: 1 }
-]
-
-Action: Add { productId: "prod-A", quantity: 1 }
-
-After:
-items: [
-  { itemId: "item-1", productId: "prod-A", quantity: 2 }  ← quantity increased
-]
-OR
-items: [
-  { itemId: "item-1", productId: "prod-A", quantity: 1 },
-  { itemId: "item-2", productId: "prod-A", quantity: 1 }  ← new item (depends on variation)
-]
-```
-
-**Rule:** If variations are identical, increase quantity. If different variations, add as new item.
-
-### Behavior 2: Coupon Auto-Application
-**Scenario:** Coupon should apply to all eligible items automatically
+### Same Product Added Twice?
 
 ```
-Cart Items:
-- Product A (Ring, $500) ← matches category
-- Product B (Earrings, $300) ← doesn't match category
+Cart has: Diamond Pendant (qty: 1)
 
-Coupon: "RING15" (Category: Rings, 15% discount)
+Add the same Diamond Pendant again →
+
+Result (usually):
+Cart now has: Diamond Pendant (qty: 2)
+
+But IF variations are different:
+- First: 18K Gold, Ring Size 7
+- Second: 14K Gold, Ring Size 8
 
 Result:
-- Discount on A: $500 × 15% = $75
-- Discount on B: $0
-- Total Discount: $75
-
-Important: Apply to matching items only, not all items
+Both saved separately as 2 different items
 ```
 
-### Behavior 3: Price Lock
-**Scenario:** Product price changes after user adds to cart
+### Price Lock - The Most Important Rule!
 
 ```
-Time T1: Product A costs $100
-  User adds to cart → priceAtTime: 100
+TIME T1 (User adds to cart):
+  Diamond Pendant costs: $6,387
+  Cart saves: priceAtTime = 6,387
 
-Time T2: Product A price changes to $200
-  Cart shows: priceAtTime: 100 (original locked price)
-  Frontend displays: $100 (NOT $200)
+TIME T2 (Price changed to $8,000):
+  Cart still shows: $6,387 (LOCKED PRICE)
+  At checkout: Charged $6,387 (NOT $8,000)
 
-Result: User charged $100 at checkout, not $200
+Why? Price is locked when added. Never changes.
 ```
 
-**Rule:** Locked prices are never recalculated.
-
-### Behavior 4: Tax Calculation
-**Scenario:** Tax applies only at final checkout, not in cart
+### Discount Auto-Apply
 
 ```
-Cart View:
-{
-  subtotal: 1000,
-  discount: -200,
-  tax: 0,              ← Not shown in cart view
-  total: 800
-}
+CART HAS:
+- Ring ($500) ← matches category
+- Earrings ($300) ← doesn't match
 
-Checkout View (final):
-{
-  subtotal: 1000,
-  discount: -200,
-  taxableAmount: 800,
-  tax: 144,            ← 18% GST applied
-  total: 944
-}
+COUPON: "RING15" (15% off rings only)
+
+RESULT:
+- Ring discount: $500 × 15% = -$75 ✓
+- Earrings discount: $0 ✗
+- Total discount: -$75
 ```
 
-**Rule:** Tax is calculated on (subtotal - discount), applied only at checkout.
-
-### Behavior 5: Currency Consistency
-**Scenario:** User switches between USD and INR should create new cart
+### Tax Only at Checkout
 
 ```
-Cart 1 (USD):
-  currency: "usd"
-  items: [Product A - $100]
+CART VIEW:
+Subtotal: $7,597
+Discount: -$1,519
+TAX: not shown
+Total: $6,078
 
-User switches to INR:
-  Create Cart 2:
-    currency: "inr"
-    items: [Product A - ₹8200]  ← converted with rate 1 USD = 82 INR
+CHECKOUT (final):
+Subtotal: $7,597
+Discount: -$1,519
+TAX: +$1,094 (18% GST)
+Total: $7,172
 
-Both carts exist independently
+Tax always calculated last!
 ```
 
-**Rule:** Don't mix currencies in single cart. Create new cart for currency change.
-
-### Behavior 6: Expired Coupon Handling
-**Scenario:** User applies coupon that expires before checkout
+### Currency Isolation
 
 ```
-Check at Checkout:
-if (coupon.expiryDate < NOW) {
-  Show warning: "This coupon has expired"
-  Allow user to:
-    a) Remove coupon and proceed
-    b) Try different coupon
-  Don't apply expired coupon
-}
-```
+User views USD prices → Creates USD cart
+User switches to INR → Creates NEW INR cart
 
-**Rule:** Re-validate coupon at checkout, don't assume it's still valid.
+Two separate carts exist!
+USD Cart: Diamond = $6,387
+INR Cart: Diamond = ₹523,734 (same product, converted)
 
-### Behavior 7: Out of Stock Handling
-**Scenario:** Product becomes out of stock while in cart
-
-```
-At Checkout:
-if (!product.isInStock) {
-  Remove from order
-  Notify user: "Product no longer available"
-  Show available alternatives
-  Recalculate total
-}
-```
-
-**Rule:** Don't process order with out-of-stock items.
-
-### Behavior 8: Engraving Restrictions
-**Scenario:** Some products don't support engraving
-
-```
-Product.allowEngraving: false
-
-If user tries to add engraving:
-  Return error: "This product doesn't support engraving"
-OR
-Product.allowEngraving: true
-  engravingOptions: {
-    engravingText: "Limited to 20 characters",
-    font: "Available: Script, Block, Serif"
-  }
-```
-
-### Behavior 9: Ring Size Requirement
-**Scenario:** Rings require ring size, other products don't
-
-```
-Product.category: "Rings"
-  REQUIRED: selectedVariant.selectedOptions.ringsize
-  
-  If missing:
-    Error: "Please select a ring size"
-
-Product.category: "Earrings"
-  Optional: ringsize not needed
-  Submit without it
+Both saved, user can jump between them
 ```
 
 ---
 
-## API Endpoints
+## 9️⃣ Common API Calls
 
-### Cart Endpoints
-
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| POST | `/api/cart/add-item` | Add product to cart |
-| GET | `/api/cart/view-cart` | View cart contents & summary |
-| PUT | `/api/cart/update-quantity` | Change item quantity |
-| DELETE | `/api/cart/remove-item/{itemId}` | Remove item from cart |
-| POST | `/api/cart/apply-coupon` | Apply coupon/discount code |
-| POST | `/api/cart/remove-coupon` | Remove applied coupon |
-| POST | `/api/cart/checkout-with-payment` | Create order from cart |
-| POST | `/api/cart/clear-cart` | Empty cart completely |
-
-### Order Endpoints
-
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| GET | `/api/orders/{orderId}` | Get order details |
-| GET | `/api/orders?filter=...` | List user's orders |
-| GET | `/api/admin/orders` | Admin: List all orders |
-| PUT | `/api/admin/orders/{orderId}/status` | Admin: Update order status |
-| PUT | `/api/admin/orders/{orderId}/suborder/{subOrderId}` | Admin: Update suborder |
-| PUT | `/api/admin/orders/{orderId}/delivery` | Admin: Update delivery info |
-| POST | `/api/admin/orders/{orderId}/refund` | Admin: Process refund |
+| What | How to Call |
+|------|------------|
+| **Add to cart** | `POST /api/cart/add-item` |
+| **View cart** | `GET /api/cart/view-cart` |
+| **Update quantity** | `PUT /api/cart/update-quantity` |
+| **Remove item** | `DELETE /api/cart/remove-item/{itemId}` |
+| **Apply coupon** | `POST /api/cart/apply-coupon` |
+| **Remove coupon** | `POST /api/cart/remove-coupon` |
+| **Checkout/Pay** | `POST /api/cart/checkout-with-payment` |
+| **Empty cart** | `POST /api/cart/clear-cart` |
+| **Get order** | `GET /api/orders/{orderId}` |
+| **Admin: View all orders** | `GET /api/admin/orders` |
+| **Admin: Update status** | `PUT /api/admin/orders/{orderId}/status` |
+| **Admin: Update suborder** | `PUT /api/admin/orders/{orderId}/suborder/{subOrderId}` |
+| **Admin: Refund** | `POST /api/admin/orders/{orderId}/refund` |
 
 ---
 
-## Key Points Summary
+## 🎯 Key Takeaways
 
-✅ **Cart Structure:** ProductId + Variations + Price Lock + Discount
-✅ **Pricing:** Subtotal → Apply Discount → Tax → Final Total
-✅ **Discount Types:** Flat, Percentage, Category, CAD Code
-✅ **Checkout:** Validate → Process Payment → Create Order → Mark Checked Out
-✅ **Orders:** Products + SubOrders + Status Tracking + Payment Proof
-✅ **Admin:** View, Update Status, Modify Delivery, Process Refunds
-✅ **Behaviors:** Price Lock, Tax Timing, Currency Isolation, Stock Validation
-
----
-
-## Integration with Frontend
-
-### Required Data from Frontend
-
-**Adding to Cart:**
-- productId
-- quantity
-- selectedVariant (optional)
-- diamondDetails (optional)
-- engravingOptions (optional)
-
-**Applying Coupon:**
-- couponCode
-- sessionId/userId
-
-**Checkout:**
-- Payment method (Stripe token or card details)
-- Billing/Shipping address
-- Currency preference
-
-### Data to Display on Frontend
-
-**Cart Page:**
-- Item list with images, prices, quantities
-- Subtotal and total
-- Applied coupon with discount amount
-- Estimated delivery date
-- Continue Shopping / Checkout buttons
-
-**Order Confirmation:**
-- Order ID and date
-- Item breakdown with quantities and prices
-- Subtotal, discount, tax, total
-- Expected delivery date
-- Tracking information (when available)
+✅ **Cart** = Temporary holding area for items
+✅ **Coupon** = Discount applied (various types)
+✅ **Pricing** = Subtotal → Discount → Tax → Total
+✅ **Checkout** = Validate cart → Process payment → Create order
+✅ **Order** = Permanent record with payment proof
+✅ **SubOrders** = Track each item independently
+✅ **Admin** = Update status, add tracking, process refunds
+✅ **Price Lock** = Never changes after item added to cart
+✅ **Tax** = Only calculated at final checkout
+✅ **Currency** = Separate carts for USD/INR
 
