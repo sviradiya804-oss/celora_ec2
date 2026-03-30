@@ -46,6 +46,42 @@ function formatCurrency(amount, currency = 'USD') {
 }
 
 /**
+ * Helper function to detect if diamond is Natural or Lab-grown
+ * Checks variant metadata and price hints to determine diamond type
+ */
+function detectDiamondType(selectedVariant, product, price) {
+  if (!selectedVariant) return 'Not Specified';
+  
+  // Check if variant contains explicit diamond type flag
+  if (selectedVariant.diamondType) {
+    const dType = selectedVariant.diamondType.toLowerCase();
+    if (dType.includes('natural') || dType.includes('dr')) return 'Natural (DR)';
+    if (dType.includes('lab') || dType.includes('lc') || dType.includes('lab grown')) return 'Lab Grown (LC)';
+  }
+  
+  // Check if variant contains price info indicating natural vs lab
+  if (selectedVariant.priceNatural && selectedVariant.priceLab) {
+    // If price matches lab price more closely, it's lab
+    if (Math.abs(price - selectedVariant.priceLab) < Math.abs(price - selectedVariant.priceNatural)) {
+      return 'Lab Grown (LC)';
+    }
+    return 'Natural (DR)';
+  }
+  
+  // Check product details for hints
+  if (product?.productDetails?.selectedVariant) {
+    const sv = product.productDetails.selectedVariant;
+    if (sv.diamondType) {
+      const dType = sv.diamondType.toLowerCase();
+      if (dType.includes('natural') || dType.includes('dr')) return 'Natural (DR)';
+      if (dType.includes('lab') || dType.includes('lc')) return 'Lab Grown (LC)';
+    }
+  }
+  
+  return 'Not Specified';
+}
+
+/**
  * Helper function to enrich product data
  */
 async function enrichProductData(product, index) {
@@ -77,6 +113,24 @@ async function enrichProductData(product, index) {
   const price = product.priceAtTime || existingDetails.price || prodDoc?.price || 0;
   const quantity = product.quantity || 1;
 
+  // Detect diamond type from variant selection
+  const diamondTypeDetected = detectDiamondType(
+    existingDetails.selectedVariant || prodDoc?.selectedVariant,
+    product,
+    price
+  );
+
+  // Build diamond details with all info
+  const baseDiamondDetails = existingDetails.diamondDetails || {
+    shape: prodDoc?.shape || '-',
+    diamondType: prodDoc?.diamondType || '-',
+    cut: prodDoc?.cut || '-',
+    clarity: prodDoc?.clarity || '-',
+    caratSize: prodDoc?.caratSize || '-',
+    color: prodDoc?.color || '-',
+    priceWithMargin: prodDoc?.priceWithMargin || '-'
+  };
+
   return {
     id: prodDoc?._id || product.productId || `product-${index}`,
     title: existingDetails.title || existingDetails.name || prodDoc?.title || prodDoc?.name || `Product ${index + 1}`,
@@ -103,20 +157,15 @@ async function enrichProductData(product, index) {
     selectedMetal: existingDetails.selectedMetal || prodDoc?.selectedMetal,
     selectedVariation: existingDetails.selectedVariation || prodDoc?.selectedVariation,
     cadCode: existingDetails.cadCode || prodDoc?.cadCode,
-    // NEW: Product details from order snapshot
+    // Product details from order snapshot
     metalType: existingDetails.metalType || prodDoc?.metalType || '-',
     ringSize: existingDetails.ringSize || prodDoc?.ringSize || '-',
     packagingType: existingDetails.packagingType || prodDoc?.packagingType || '-',
     estimatedDeliveryDays: existingDetails.estimatedDeliveryDays || prodDoc?.estimatedDeliveryDays || 5,
-    // Diamond/Stone details
-    diamondDetails: existingDetails.diamondDetails || {
-      shape: prodDoc?.shape || '-',
-      diamondType: prodDoc?.diamondType || '-',
-      cut: prodDoc?.cut || '-',
-      clarity: prodDoc?.clarity || '-',
-      caratSize: prodDoc?.caratSize || '-',
-      color: prodDoc?.color || '-',
-      priceWithMargin: prodDoc?.priceWithMargin || '-'
+    // Diamond/Stone details with actual type (Natural/Lab)
+    diamondDetails: {
+      ...baseDiamondDetails,
+      actualType: diamondTypeDetected // "Natural (DR)" or "Lab Grown (LC)"
     }
   };
 }
