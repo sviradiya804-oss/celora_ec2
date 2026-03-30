@@ -173,7 +173,23 @@ router.post('/', async (req, res) => {
         imageUrl: (prod.images && prod.images[0]) || prod.imageUrl || null,
         price: prod.price || item.priceAtTime || 0,
         cadCode: prod.cadCode,
-        category: category
+        category: category,
+        material: prod.material,
+        metalType: prod.metalType || prod.metal || '-',
+        // Diamond/Stone Details
+        diamondDetails: {
+          shape: prod.shape || item.selectedVariant?.shape || '-',
+          diamondType: prod.diamondType || item.selectedVariant?.diamondType || '-',
+          cut: prod.cut || item.selectedVariant?.cut || '-',
+          clarity: prod.clarity || item.selectedVariant?.clarity || '-',
+          caratSize: prod.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+          color: prod.color || item.selectedVariant?.color || '-',
+          priceWithMargin: item.selectedVariant?.priceWithMargin || prod.price || '-'
+        },
+        // Additional Details
+        ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+        estimatedDeliveryDays: productDeliveryDays,
+        packagingType: prod.packagingType || '-'
       } : (item.productDetails || {});
       
       const priceAtTime = item.priceAtTime || productDetails.price || 0;
@@ -217,6 +233,7 @@ router.post('/', async (req, res) => {
       discount: summary.totalDiscount,
       total: summary.total,
       expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       paymentStatus: 'paid',
       paymentDetails: {
         paymentMethod: 'card',

@@ -95,7 +95,19 @@ const schemas = {
           cadCode: { type: String },
           slug: { type: String },           // SEO slug for product URL
           images: { type: [String] },
-          selectedVariant: { type: mongoose.Schema.Types.Mixed }
+          selectedVariant: { type: mongoose.Schema.Types.Mixed },
+          // Diamond/Stone Details
+          diamondDetails: {
+            shape: { type: String },
+            diamondType: { type: String },
+            cut: { type: String },
+            clarity: { type: String },
+            caratSize: { type: String },
+            color: { type: String },
+            priceWithMargin: { type: Number }
+          },
+          estimatedDeliveryDays: { type: Number },
+          packagingType: { type: String }
         },
         // Engraving Details for this product
         engravingDetails: {
@@ -167,7 +179,19 @@ const schemas = {
           cadCode: { type: String },
           slug: { type: String },           // SEO slug for product URL
           images: { type: [String] },
-          selectedVariant: { type: mongoose.Schema.Types.Mixed }
+          selectedVariant: { type: mongoose.Schema.Types.Mixed },
+          // Diamond/Stone Details
+          diamondDetails: {
+            shape: { type: String },
+            diamondType: { type: String },
+            cut: { type: String },
+            clarity: { type: String },
+            caratSize: { type: String },
+            color: { type: String },
+            priceWithMargin: { type: Number }
+          },
+          estimatedDeliveryDays: { type: Number },
+          packagingType: { type: String }
         },
         engravingDetails: {
           hasEngraving: { type: Boolean, default: false },
@@ -230,6 +254,7 @@ const schemas = {
     }, // e.g., 'Credit Card', 'PayPal', etc.
     orderedOn: { type: Date, default: Date.now },
     expectedDeliveryDate: { type: Date }, // Computed at checkout: now + max(estimatedDeliveryDays across items)
+    estimatedDeliveryDays: { type: Number }, // Easy access for frontend - number of days until delivery
     status: {
       type: String,
       enum: ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'],

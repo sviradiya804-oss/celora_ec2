@@ -1877,10 +1877,25 @@ router.post("/checkout", async (req, res) => {
           images: product.images || [],
           category: product.category,
           material: product.material,
+          metalType: product.metalType || product.metal || '-',
           price: itemPrice,
           cadCode: product.cadCode,
           slug: product.slug || null,        // SEO slug for product URL
-          selectedVariant: item.selectedVariant
+          selectedVariant: item.selectedVariant,
+          // Diamond/Stone Details
+          diamondDetails: {
+            shape: product.shape || item.selectedVariant?.shape || '-',
+            diamondType: product.diamondType || item.selectedVariant?.diamondType || '-',
+            cut: product.cut || item.selectedVariant?.cut || '-',
+            clarity: product.clarity || item.selectedVariant?.clarity || '-',
+            caratSize: product.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+            color: product.color || item.selectedVariant?.color || '-',
+            priceWithMargin: item.selectedVariant?.priceWithMargin || itemPrice || '-'
+          },
+          // Additional Details
+          ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+          estimatedDeliveryDays: productDeliveryDays,
+          packagingType: product.packagingType || '-'
         };
 
         // Legacy products array — kept for backwards compatibility
@@ -1926,6 +1941,7 @@ router.post("/checkout", async (req, res) => {
       discount: discountAmount,
       coupon: cart.coupon || null,
       expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       shippingDetails: parsedShippingDetails || {
         estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
@@ -2225,13 +2241,46 @@ router.post("/checkout-with-payment", async (req, res) => {
       const itemTotal = itemPrice * item.quantity;
       subtotal += itemTotal;
 
+      const productDeliveryDays = product.estimatedDeliveryDays || 5;
+      
+      // Build complete product details snapshot
+      const productDetails = {
+        title: product.title || product.name,
+        name: product.name || product.title,
+        description: product.description,
+        images: product.images || [],
+        category: product.category,
+        material: product.material,
+        metalType: product.metalType || product.metal || '-',
+        cadCode: product.cadCode,
+        slug: product.slug || null,
+        // Diamond/Stone Details
+        diamondDetails: {
+          shape: product.shape || item.selectedVariant?.shape || '-',
+          diamondType: product.diamondType || item.selectedVariant?.diamondType || '-',
+          cut: product.cut || item.selectedVariant?.cut || '-',
+          clarity: product.clarity || item.selectedVariant?.clarity || '-',
+          caratSize: product.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+          color: product.color || item.selectedVariant?.color || '-',
+          priceWithMargin: item.selectedVariant?.priceWithMargin || itemPrice || '-'
+        },
+        // Additional Details
+        ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+        estimatedDeliveryDays: productDeliveryDays,
+        packagingType: product.packagingType || '-'
+      };
+
+      const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
+
       orderProducts.push({
         productId: item.productId,
         quantity: item.quantity,
         price: itemPrice,
         total: itemTotal,
         selectedVariant: item.selectedVariant,
-        engravingOptions: item.engravingOptions
+        engravingOptions: item.engravingOptions,
+        imageUrl: firstImage,
+        productDetails: productDetails
       });
     }
 
@@ -2435,6 +2484,7 @@ router.post("/checkout-with-payment", async (req, res) => {
       discount: discountAmount,
       coupon: cart.coupon || null,
       expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       paymentDetails: {
         method: paymentMethod,
         stripePaymentIntentId: paymentIntentId,
