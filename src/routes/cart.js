@@ -267,6 +267,30 @@ router.post("/add", async (req, res) => {
     // Accept both 'productId' and '_id' parameter names for flexibility
     productId = productId || _id;
 
+    // ─── Transform diamondDetails to fix boolean casting issues ───────────────────
+    // Frontend may send lab as empty string "", but schema expects boolean
+    if (diamondDetails) {
+      const diamondType = diamondDetails.diamondType || '';
+      const isLabGrown = diamondType.toLowerCase().includes('lab');
+      
+      // Convert empty string to proper boolean
+      if (diamondDetails.lab === '' || diamondDetails.lab === null || diamondDetails.lab === undefined) {
+        diamondDetails.lab = isLabGrown;
+      }
+      
+      // Ensure all numeric fields are proper numbers
+      if (diamondDetails.carats !== undefined && diamondDetails.carats !== null) {
+        diamondDetails.carats = Number(diamondDetails.carats) || 0;
+      }
+      if (diamondDetails.price !== undefined && diamondDetails.price !== null) {
+        diamondDetails.price = Number(diamondDetails.price) || 0;
+      }
+      if (diamondDetails.markup_price !== undefined && diamondDetails.markup_price !== null) {
+        diamondDetails.markup_price = Number(diamondDetails.markup_price) || 0;
+      }
+    }
+    // ─────────────────────────────────────────────────────────────────────────────
+
     console.log("Received productId:", productId);
 
     if (!productId) {
@@ -483,7 +507,31 @@ router.put("/update", async (req, res) => {
 
     item.quantity = quantity;
     if (engravingOptions) item.engravingOptions = engravingOptions;
-    if (diamondDetails) item.diamondDetails = diamondDetails;
+    
+    // Transform diamondDetails to fix boolean casting issues
+    if (diamondDetails) {
+      const diamondType = diamondDetails.diamondType || '';
+      const isLabGrown = diamondType.toLowerCase().includes('lab');
+      
+      // Convert empty string to proper boolean
+      if (diamondDetails.lab === '' || diamondDetails.lab === null || diamondDetails.lab === undefined) {
+        diamondDetails.lab = isLabGrown;
+      }
+      
+      // Ensure all numeric fields are proper numbers
+      if (diamondDetails.carats !== undefined && diamondDetails.carats !== null) {
+        diamondDetails.carats = Number(diamondDetails.carats) || 0;
+      }
+      if (diamondDetails.price !== undefined && diamondDetails.price !== null) {
+        diamondDetails.price = Number(diamondDetails.price) || 0;
+      }
+      if (diamondDetails.markup_price !== undefined && diamondDetails.markup_price !== null) {
+        diamondDetails.markup_price = Number(diamondDetails.markup_price) || 0;
+      }
+      
+      item.diamondDetails = diamondDetails;
+    }
+    
     await cart.save();
 
     res.json({ message: "Quantity updated", cart });

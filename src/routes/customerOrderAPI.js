@@ -145,6 +145,7 @@ async function enrichProductData(product, index) {
     images: images,
     primaryImage: images.length > 0 ? images[0] : null,
     type: product.type || 'jewelry',
+    slug: existingDetails.slug || prodDoc?.slug || null,  // ✅ ADD SLUG
     // Include engraving details if present
     engraving: product.engravingDetails?.hasEngraving ? {
       text: product.engravingDetails.engravingText,
@@ -156,6 +157,7 @@ async function enrichProductData(product, index) {
     // Include metal/variation selection if available
     selectedMetal: existingDetails.selectedMetal || prodDoc?.selectedMetal,
     selectedVariation: existingDetails.selectedVariation || prodDoc?.selectedVariation,
+    selectedVariant: existingDetails.selectedVariant || prodDoc?.selectedVariant,  // ✅ INCLUDE VARIANT WITH DIAMOND TYPE
     cadCode: existingDetails.cadCode || prodDoc?.cadCode,
     // Product details from order snapshot
     metalType: existingDetails.metalType || prodDoc?.metalType || '-',
@@ -446,6 +448,13 @@ router.get('/:orderId', protect, async (req, res) => {
       formattedSubtotal: formatCurrency(subtotal, order.currency),
       discount: discount,
       formattedDiscount: formatCurrency(discount, order.currency),
+      coupon: order.coupon ? {
+        code: order.coupon.code,
+        discountType: order.coupon.discountType,
+        discountValue: order.coupon.discountValue,
+        appliedDiscount: order.coupon.discount,
+        formattedDiscount: formatCurrency(order.coupon.discount || 0, order.currency)
+      } : null,
       shippingCost: shippingCost,
       formattedShippingCost: formatCurrency(shippingCost, order.currency),
       tax: tax,
