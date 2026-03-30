@@ -1915,18 +1915,8 @@ router.post("/checkout", async (req, res) => {
         const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
 
         // Accumulate max delivery days from product config (default 5 if not set)
-        let productDeliveryDays = product.estimatedDeliveryDays || 5;
-        
-        // ─── Increase delivery days for custom diamonds ───────────────────────────
-        // Custom diamonds require manufacturing time (add 16 extra days)
-        // Premade: 5 days | Custom Diamond: 5 + 16 = 21 days
-        const hasCustomDiamond = item.diamondDetails && 
-                                 (item.diamondDetails.stock_id || item.diamondDetails.carats);
-        if (hasCustomDiamond) {
-          productDeliveryDays += 16; // Total: base (5) + custom manufacturing (16) = 21 days
-        }
-        // ─────────────────────────────────────────────────────────────────────────
-        
+        // Fully dynamic: uses whatever value is in the database for this product
+        const productDeliveryDays = product.estimatedDeliveryDays || 5;
         if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
 
         const productDetailsSnapshot = {
@@ -2300,17 +2290,8 @@ router.post("/checkout-with-payment", async (req, res) => {
       const itemTotal = itemPrice * item.quantity;
       subtotal += itemTotal;
 
-      let productDeliveryDays = product.estimatedDeliveryDays || 5;
-      
-      // ─── Increase delivery days for custom diamonds ───────────────────────────
-      // Custom diamonds require manufacturing time (add 16 extra days)
-      // Premade: 5 days | Custom Diamond: 5 + 16 = 21 days
-      const hasCustomDiamond = item.diamondDetails && 
-                               (item.diamondDetails.stock_id || item.diamondDetails.carats);
-      if (hasCustomDiamond) {
-        productDeliveryDays += 16; // Total: base (5) + custom manufacturing (16) = 21 days
-      }
-      // ─────────────────────────────────────────────────────────────────────────
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product.estimatedDeliveryDays || 5;
       
       // Build complete product details snapshot
       const productDetails = {
@@ -2519,17 +2500,8 @@ router.post("/checkout-with-payment", async (req, res) => {
     let maxDeliveryDays = 5; // default
     for (const item of orderProducts) {
       const product = await Jewelry.findById(item.productId).lean();
-      let productDeliveryDays = product?.estimatedDeliveryDays || 5;
-      
-      // ─── Increase delivery days for custom diamonds ───────────────────────────
-      // Custom diamonds require manufacturing time (add 16 extra days)
-      // Premade: 5 days | Custom Diamond: 5 + 16 = 21 days
-      const hasCustomDiamond = item.productDetails?.diamondDetails && 
-                               (item.productDetails.diamondDetails.stock_id || item.productDetails.diamondDetails.carats);
-      if (hasCustomDiamond) {
-        productDeliveryDays += 16; // Total: base (5) + custom manufacturing (16) = 21 days
-      }
-      // ─────────────────────────────────────────────────────────────────────────
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
       
       if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
       
@@ -3754,17 +3726,8 @@ router.post("/checkout-with-payment", async (req, res) => {
     let maxDeliveryDays = 5; // default
     for (const item of updatedItems) {
       const product = await Jewelry.findById(item.productId).lean();
-      let productDeliveryDays = product?.estimatedDeliveryDays || 5;
-      
-      // ─── Increase delivery days for custom diamonds ───────────────────────────
-      // Custom diamonds require manufacturing time (add 16 extra days)
-      // Premade: 5 days | Custom Diamond: 5 + 16 = 21 days
-      const hasCustomDiamond = item.productDetails?.diamondDetails && 
-                               (item.productDetails.diamondDetails.stock_id || item.productDetails.diamondDetails.carats);
-      if (hasCustomDiamond) {
-        productDeliveryDays += 16; // Total: base (5) + custom manufacturing (16) = 21 days
-      }
-      // ─────────────────────────────────────────────────────────────────────────
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
       
       if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
       

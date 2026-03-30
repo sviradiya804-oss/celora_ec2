@@ -1,144 +1,111 @@
 # Dynamic Delivery Days Calculation
 
 ## Overview
-Delivery times are **automatically calculated** based on product type and whether custom diamonds are selected.
+Delivery times are **100% database-driven**. No hardcoded values - everything comes from the database.
 
 ---
 
-## Delivery Time Logic
+## Simple Logic
 
-### **Premade Jewelry** ⏱️ 5 days
-- Fixed shipping time
-- Product's `estimatedDeliveryDays` field (if set)
-- Default: **5 days**
-
-### **Custom Diamond Jewelry** 💎 21 days
-- Base shipping: 5 days
-- Custom diamond manufacturing: +16 days
-- **Total: 21 days**
-
-**Formula:**
 ```javascript
-const hasCustomDiamond = item.diamondDetails && 
-                        (item.diamondDetails.stock_id || item.diamondDetails.carats);
-const deliveryDays = hasCustomDiamond ? (base + 16) : base;
-// base = product.estimatedDeliveryDays || 5
+// That's it! Fully dynamic from database
+const deliveryDays = product.estimatedDeliveryDays || 5;  // Default: 5 if not set
 ```
 
 ---
 
-## Implementation Details
+## How It Works
 
-### Files Updated
-1. **`src/routes/cart.js`** - Order creation endpoints (4 locations)
-2. **`src/routes/checkout-with-payment.js`** - Stripe checkout flow
+### Source of Truth: Product Database
+Each product in the database has an optional `estimatedDeliveryDays` field:
 
-### Detection Logic
-Custom diamond is detected by checking for:
-- `diamondDetails.stock_id` — Custom inventory diamond ID
-- `diamondDetails.carats` — Custom carat weight
-
-### Calculation Points
-| Endpoint | Line | Purpose |
-|----------|------|---------|
-| POST `/api/cart/checkout` | 1918 | Order creation |
-| POST `/api/cart/create-order-with-affirm` | 2303 | Affirm payment |
-| POST `/api/cart/create-order-with-affirm` | 2522 | Sub-order creation (affirm) |
-| POST `/api/cart/create-order-with-affirm` | 3746 | Sub-order creation (stripe) |
-| POST `/api/checkout/create-order` | 157 | Stripe payment checkout |
-
----
-
-## Database Fields
-
-### Order Schema
-```javascript
-// Root level
-estimatedDeliveryDays: { type: Number }      // Maximum across all items
-expectedDeliveryDate: { type: Date }         // Calculated: now + max delivery days
-
-// Product level
-products[].productDetails.estimatedDeliveryDays: { type: Number }
-
-// Sub-order level
-subOrders[].productDetails.estimatedDeliveryDays: { type: Number }
-```
-
-### Cart Schema
-```javascript
-// Item level
-items[].diamondDetails: {
-  stock_id: { type: String },      // Custom diamond ID (triggers +16 days)
-  carats: { type: Number },        // Custom diamond weight (triggers +16 days)
-  // ... other diamond fields
+```json
+{
+  "_id": "69636b207df16fa9202874d7",
+  "title": "Diamond Pendant",
+  "estimatedDeliveryDays": 21   // ← Whatever is in DB, we use it
 }
 ```
+
+### Order Creation Flow
+1. **Get cart items** → products selected by customer
+2. **Find each product in DB** → fetch its `estimatedDeliveryDays`
+3. **Use that value** → no additions, no calculations
+4. **Find maximum** → if multiple items, use the longest delivery time
+5. **Calculate delivery date** → today + max estimated days
 
 ---
 
 ## Examples
 
-### Example 1: Premade Ring (No Custom Diamond)
+### Premade Ring (from database)
 ```json
 {
-  "selectedVariant": {
-    "metaldetail": "68afea760686a0c9081db6ad",
-    "ringsize": "7"
-  },
-  "diamondDetails": null  // OR empty object
+  "title": "Classic Gold Ring",
+  "estimatedDeliveryDays": 5    // In database
 }
 ```
-→ **Delivery: 5 days** ✓
+→ **Order delivery: 5 days** ✓
 
-### Example 2: Ring with Custom Diamond
+### Custom Diamond Ring (from database)  
 ```json
 {
-  "selectedVariant": {
-    "metaldetail": "68afea760686a0c9081db6ad",
-    "ringsize": "7"
-  },
-  "diamondDetails": {
-    "stock_id": "D3EE0CF70",        // ← Triggers +16 days
-    "shape": "OVAL",
-    "carats": 0.58,                 // ← Could also trigger +16 days
-    "col": "D",
-    "clar": "VVS2",
-    "lab": "IGI",
-    "diamondType": "Natural"
-  }
+  "title": "Custom Diamond Ring",
+  "estimatedDeliveryDays": 21   // In database
 }
 ```
-→ **Delivery: 5 + 16 = 21 days** ✓
+→ **Order delivery: 21 days** ✓
 
-### Example 3: Multiple Items
+### Special Platinum Ring (from database)
 ```json
 {
-  "items": [
-    { "diamondDetails": null, "estimatedDeliveryDays": 5 },      // Premade
-    { "diamondDetails": { "stock_id": "D123" }, ... },           // Custom (21)
-    { "diamondDetails": null, "estimatedDeliveryDays": 7 }       // Special (7)
-  ]
+  "title": "Platinum Special",
+  "estimatedDeliveryDays": 30   // In database
 }
 ```
-→ **Max Delivery: 21 days** (second item with custom diamond)
+→ **Order delivery: 30 days** ✓
+
+### Default (not set in database)
+```json
+{
+  "title": "Any Product",
+  // estimatedDeliveryDays not set
+}
+```
+→ **Order delivery: 5 days** (default) ✓
 
 ---
 
-## Order Response Example
+## Multi-Item Orders
+
+If customer orders multiple items with different delivery times:
+
+```javascript
+items: [
+  { product: "Ring", estimatedDeliveryDays: 5 },
+  { product: "Custom Diamond", estimatedDeliveryDays: 21 },
+  { product: "Pendant", estimatedDeliveryDays: 7 }
+]
+```
+
+→ **Order delivery: 21 days** (maximum of all items)
+
+Why? Customer gets all items at once, so order ships when the slowest item is ready.
+
+---
+
+## Order Response
+
 ```json
 {
-  "orderId": "5486b0e0-2c38-11f1-8c28-e17269d1c7e2",
+  "orderId": "abc-123",
   "estimatedDeliveryDays": 21,
-  "expectedDeliveryDate": "2026-04-20T18:29:59.000Z",
+  "expectedDeliveryDate": "2026-04-20T18:29:59Z",
   "products": [
     {
+      "title": "Diamond Pendant",
       "productDetails": {
-        "title": "Diamond Pendant",
-        "estimatedDeliveryDays": 21,
-        "diamondDetails": {
-          "stock_id": "D3EE0CF70",  // ← Custom diamond detected
-          "carats": 0.58
-        }
+        "estimatedDeliveryDays": 21  // From product DB entry
       }
     }
   ]
@@ -147,53 +114,83 @@ items[].diamondDetails: {
 
 ---
 
-## Testing
+## Implementation Files
 
-### Run Custom Diamond Flow Test
-```bash
-node test-custom-diamond-flow.js
-```
+| File | Location | Purpose |
+|------|----------|---------|
+| `src/routes/cart.js` | Line 1918 | Order creation: read from product DB |
+| `src/routes/cart.js` | Line 2303 | Affirm checkout: read from product DB |
+| `src/routes/cart.js` | Line 2522 | Affirm sub-orders: read from product DB |
+| `src/routes/cart.js` | Line 3746 | Stripe sub-orders: read from product DB |
+| `src/routes/checkout-with-payment.js` | Line 157 | Stripe payment: read from product DB |
 
-**Expected Output:**
-```
-✓ Estimated Delivery: 21 days
-✓ Longer delivery time set (21 days)
-```
-
-### Verify in Database
+All use the same logic:
 ```javascript
-// Should have estimatedDeliveryDays = 21
-db.orders.findOne({ "products.diamondDetails.stock_id": "D3EE0CF70" })
+const productDeliveryDays = product.estimatedDeliveryDays || 5;
 ```
 
 ---
 
-## Notes
+## Setting Up Products
 
-- ✅ **Automatic**: No manual configuration needed
-- ✅ **Fallback Safe**: Defaults to product's `estimatedDeliveryDays` or 5 days
-- ✅ **Multi-item Aware**: Uses maximum delivery days across all cart items
-- ✅ **Consistent**: Same logic across all checkout flows (Stripe, Affirm, Standard)
-- ⚠️ **Assumption**: All custom diamonds require exactly 16 extra manufacturing days
+To set custom delivery days for your products:
+
+### Via MongoDB Shell
+```javascript
+db.jewelrys.updateOne(
+  { _id: ObjectId("product-id") },
+  { $set: { estimatedDeliveryDays: 21 } }
+)
+```
+
+### Via API (create a product admin endpoint)
+```javascript
+{
+  "title": "Custom Diamond Ring",
+  "estimatedDeliveryDays": 21,  // ← Add this field
+  "price": 5000,
+  // ... other fields
+}
+```
+
+### Diamond Products Example
+- **Premade diamonds**: `estimatedDeliveryDays: 5`
+- **Custom diamonds**: `estimatedDeliveryDays: 21`
+- **Special orders**: `estimatedDeliveryDays: 30+`
+
+---
+
+## Testing
+
+### Check Current Values
+```bash
+db.jewelrys.find({ estimatedDeliveryDays: { $exists: true } }).pretty()
+```
+
+### Run Test
+```bash
+node test-custom-diamond-flow.js
+```
+
+Output shows actual `estimatedDeliveryDays` from database.
+
+---
+
+## Benefits
+
+✅ **No hardcoding** - All values in database  
+✅ **Flexible** - Change delivery times without code changes  
+✅ **Product-specific** - Different products, different delivery times  
+✅ **Admin control** - Manage from database/admin panel  
+✅ **Future-proof** - Easy to add seasonal adjustments, promotional changes, etc.
 
 ---
 
 ## Future Enhancements
 
-1. **Configurable Manufacturing Time**
-   - Make the +16 days configurable via admin
-   - Different times for different diamond types
+1. **Admin Panel** - UI to set `estimatedDeliveryDays` per product
+2. **Seasonal Updates** - Modify delivery days for peak seasons
+3. **Promotional Events** - Faster shipping for limited time
+4. **Product Categories** - Different delivery times by category
+5. **Stock-based** - Faster if in stock, slower if made-to-order
 
-2. **Metal Processing Time**
-   - Add extra days for special metal types (Platinum, etc.)
-
-3. **Engraving Addition**
-   - Add days if `engravingDetails.hasEngraving === true`
-
-4. **Seasonal Adjustments**
-   - Increase delivery days during peak seasons
-   - Holiday schedules
-
-5. **Stock-Based Calculation**
-   - If diamond in stock: 5 days
-   - If diamond not in stock: 21+ days
