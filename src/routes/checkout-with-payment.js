@@ -177,6 +177,7 @@ router.post('/', async (req, res) => {
         category: category,
         material: prod.material,
         metalType: prod.metalType || prod.metal || '-',
+        slug: prod.slug || null,
         // Diamond/Stone Details
         diamondDetails: {
           shape: prod.shape || item.selectedVariant?.shape || '-',
@@ -190,6 +191,7 @@ router.post('/', async (req, res) => {
         // Additional Details
         ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
         estimatedDeliveryDays: productDeliveryDays,
+        packaging: item.packaging || null,  // Store packaging ObjectId reference
         packagingType: prod.packagingType || '-'
       } : (item.productDetails || {});
       

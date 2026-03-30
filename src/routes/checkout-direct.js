@@ -396,12 +396,14 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             material: product.material,
             price: calculatedPrice,
             cadCode: product.cadCode,
+            slug: product.slug || null,
             selectedVariant: selectedVariant,
             // New mapped fields
             ringSize: ringSize,
             metalType: metalType,
             diamondType: diamondType, // Natural/Lab
-            packaging: itemData.packaging || null
+            packaging: itemData.packaging || null,
+            packagingType: product.packagingType || '-'
           },
           engravingDetails: engravingDetails
         });
