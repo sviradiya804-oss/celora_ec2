@@ -251,7 +251,7 @@ const error = (msg) => log(`  ❌ ${msg}`, 'red');
     success(`Order exists in DB`);
     success(`Status: ${savedOrder.status}`);
     success(`Total: $${savedOrder.total}`);
-    success(`Estimatedloy Days: ${savedOrder.estimatedDeliveryDays}`);
+    success(`Estimated Delivery Days: ${savedOrder.estimatedDeliveryDays}`);
     
     if (savedOrder.subOrders && savedOrder.subOrders.length > 0) {
       success(`✅ subOrders present: ${savedOrder.subOrders.length} item(s)`);
