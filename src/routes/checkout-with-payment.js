@@ -154,7 +154,18 @@ router.post('/', async (req, res) => {
     
     for (const item of cart.items) {
       const prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
-      const productDeliveryDays = prod?.estimatedDeliveryDays || 5;
+      let productDeliveryDays = prod?.estimatedDeliveryDays || 5;
+      
+      // ─── Increase delivery days for custom diamonds ───────────────────────────
+      // Custom diamonds require manufacturing time (add 16 extra days)
+      // Premade: 5 days | Custom Diamond: 5 + 16 = 21 days
+      const hasCustomDiamond = item.diamondDetails && 
+                               (item.diamondDetails.stock_id || item.diamondDetails.carats);
+      if (hasCustomDiamond) {
+        productDeliveryDays += 16; // Total: base (5) + custom manufacturing (16) = 21 days
+      }
+      // ─────────────────────────────────────────────────────────────────────────
+      
       if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
       
       let category = prod?.category;
