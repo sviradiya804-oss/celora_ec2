@@ -147,31 +147,16 @@ router.post('/', async (req, res) => {
       return res.status(402).json({ success: false, error: 'Charge failed', charge });
     }
 
-    // Create Order from cart
-    const newOrder = new Order({
-      orderId: `ORD-${uuidv4()}`,
-      customer: cart.userId || null,
-      products: [],
-      subtotal: summary.subtotal,
-      discount: summary.totalDiscount,
-      total: summary.total,
-      paymentStatus: 'paid',
-      paymentDetails: {
-        paymentMethod: 'card',
-        amountPaid: summary.total,
-        currency,
-        stripeChargeId: charge.id,
-        cardChecksum: typeof cardNumber === 'string' && cardNumber.startsWith('tok_') ? cardNumber : undefined
-      },
-      status: 'Confirmed',
-      createdOn: new Date()
-    });
-
-    // Populate products snapshot
+    // Build products array and sub-orders
+    const orderProducts = [];
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5;
+    
     for (const item of cart.items) {
-      // try to get product details
-      let prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
-
+      const prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
+      const productDeliveryDays = prod?.estimatedDeliveryDays || 5;
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
       let category = prod?.category;
       try {
         if (typeof category === 'string' && category.trim().startsWith('{')) {
@@ -190,16 +175,61 @@ router.post('/', async (req, res) => {
         cadCode: prod.cadCode,
         category: category
       } : (item.productDetails || {});
-
-      newOrder.products.push({
+      
+      const priceAtTime = item.priceAtTime || productDetails.price || 0;
+      const imageUrl = productDetails.imageUrl || null;
+      
+      orderProducts.push({
         productId: item.productId,
         productDetails,
-        imageUrl: productDetails.imageUrl || null,
-        priceAtTime: item.priceAtTime || productDetails.price || 0,
+        imageUrl,
+        priceAtTime,
         quantity: item.quantity || 1,
         engravingOptions: item.engravingOptions || null
       });
+      
+      orderSubOrders.push({
+        subOrderId: uuidv4(),
+        productId: item.productId,
+        quantity: item.quantity || 1,
+        type: prod?.type || 'Premade',
+        priceAtTime,
+        imageUrl,
+        productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
     }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
+    // Create Order from cart
+    const newOrder = new Order({
+      orderId: `ORD-${uuidv4()}`,
+      customer: cart.userId || null,
+      products: orderProducts,
+      subOrders: orderSubOrders,
+      subtotal: summary.subtotal,
+      discount: summary.totalDiscount,
+      total: summary.total,
+      expectedDeliveryDate,
+      paymentStatus: 'paid',
+      paymentDetails: {
+        paymentMethod: 'card',
+        amountPaid: summary.total,
+        currency,
+        stripeChargeId: charge.id,
+        cardChecksum: typeof cardNumber === 'string' && cardNumber.startsWith('tok_') ? cardNumber : undefined
+      },
+      status: 'Confirmed',
+      createdOn: new Date()
+    });
+
+
 
     await newOrder.save();
 

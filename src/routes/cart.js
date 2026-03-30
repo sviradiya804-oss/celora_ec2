@@ -2396,16 +2396,45 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
+    // === BUILD SUB-ORDERS ===
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5; // default
+    for (const item of orderProducts) {
+      const product = await Jewelry.findById(item.productId).lean();
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
+      orderSubOrders.push({
+        subOrderId: require('uuid').v1(),
+        productId: item.productId,
+        quantity: item.quantity,
+        type: product?.type || 'Premade',
+        priceAtTime: item.price || item.priceAtTime,
+        imageUrl: item.imageUrl,
+        productDetails: item.productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
+    }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     // === ORDER CREATION ===
 
     const order = new Order({
       orderId: require('uuid').v1(),
       customer: userId,
       products: orderProducts,
+      subOrders: orderSubOrders,
       total: total,
       subtotal: subtotal,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
       paymentDetails: {
         method: paymentMethod,
         stripePaymentIntentId: paymentIntentId,
@@ -3590,6 +3619,33 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
+    // === BUILD SUB-ORDERS ===
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5; // default
+    for (const item of updatedItems) {
+      const product = await Jewelry.findById(item.productId).lean();
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
+      orderSubOrders.push({
+        subOrderId: require('uuid').v1(),
+        productId: item.productId,
+        quantity: item.quantity,
+        type: product?.type || 'Premade',
+        priceAtTime: item.priceAtTime,
+        imageUrl: item.imageUrl,
+        productDetails: item.productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
+    }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     // === CREATE ORDER ===
 
     const order = new Order({
@@ -3597,10 +3653,12 @@ router.post("/checkout-with-payment", async (req, res) => {
       referenceId: require('uuid').v1(),
       customer: userId,
       products: updatedItems,
+      subOrders: orderSubOrders,
       total: totalAmount,
       subtotal: subtotalAmount,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
       shippingDetails: shippingDetails || {
         estimatedDeliveryDays: 5,
         shippingMethod: 'Standard',
