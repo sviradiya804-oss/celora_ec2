@@ -57,8 +57,14 @@ const schemas = {
 
   // --- Order Pages ---
   order: {
-    orderId: { type: String },
-    referenceId: { type: String },
+    orderId: {
+      type: String,
+      required: true,
+      unique: true,
+      maxlength: 12,
+      minlength: 12,
+      match: /^[A-Z0-9]{12}$/ // 8 random chars + 4 timestamp digits
+    },
     date: { type: Date, default: Date.now },
     customer: {
       type: mongoose.Schema.Types.ObjectId,
@@ -162,7 +168,14 @@ const schemas = {
     // Sub-orders: one per cart item — each tracks its own status & progress independently
     subOrders: [
       {
-        subOrderId: { type: String }, // UUID v1
+        subOrderId: {
+          type: String,
+          required: true,
+          unique: true,
+          maxlength: 12,
+          minlength: 12,
+          match: /^[A-Z0-9]{12}$/ // 8 random chars + 4 timestamp digits
+        },
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
         quantity: { type: Number, required: true },
         type: {

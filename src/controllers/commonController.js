@@ -6,6 +6,7 @@ const { uploadToAzureBlob, deleteFromAzureBlob } = require('../services/azureSto
 const { uploadFilesByFieldName } = require('../services/optimizedUploadService'); // Import optimized upload service
 const updateExchangeRates = require('../utils/exchangeRateUpdater'); // Import the exchange rate updater
 const logAction = require('../utils/logAction'); // Import the logging utility
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator'); // Import ID generator
 const {
   sendOrderConfirmedEmail,
   sendManufacturingEmail,
@@ -387,8 +388,25 @@ exports.insert = async (req, res, next) => {
       // Audit Fields
       data.createdBy = userId;
       data.updatedBy = userId;
-      data.referenceId = uuid.v1();
-      data[`${indexName}Id`] = uuid.v1();
+      
+      // Special handling for orders: use short IDs
+      if (indexName === 'order') {
+        data.orderId = generateOrderId(); // Short 12-char ID
+        // referenceId is removed - use orderId instead
+        
+        // Generate subOrderIds for each sub-order
+        if (data.subOrders && Array.isArray(data.subOrders)) {
+          data.subOrders = data.subOrders.map(subOrder => ({
+            ...subOrder,
+            subOrderId: generateSubOrderId() // Short 12-char ID for each sub-order
+          }));
+        }
+      } else {
+        // For other entities, keep the existing UUID pattern
+        data.referenceId = uuid.v1();
+        data[`${indexName}Id`] = uuid.v1();
+      }
+      
       data.createdOn = new Date().toISOString();
       data.updatedOn = new Date().toISOString();
 
@@ -439,15 +457,35 @@ exports.insert = async (req, res, next) => {
 
     // --- BULK INSERT ---
     const now = new Date().toISOString();
-    let bulkData = body.map((entry) => ({
-      ...entry,
-      createdBy: userId,
-      updatedBy: userId,
-      referenceId: uuid.v1(),
-      [`${indexName}Id`]: uuid.v1(),
-      createdOn: now,
-      updatedOn: now
-    }));
+    let bulkData = body.map((entry) => {
+      const item = {
+        ...entry,
+        createdBy: userId,
+        updatedBy: userId,
+        createdOn: now,
+        updatedOn: now
+      };
+
+      // Special handling for orders: use short IDs
+      if (indexName === 'order') {
+        item.orderId = generateOrderId(); // Short 12-char ID
+        // referenceId is removed - use orderId instead
+        
+        // Generate subOrderIds for each sub-order
+        if (item.subOrders && Array.isArray(item.subOrders)) {
+          item.subOrders = item.subOrders.map(subOrder => ({
+            ...subOrder,
+            subOrderId: generateSubOrderId() // Short 12-char ID for each sub-order
+          }));
+        }
+      } else {
+        // For other entities, keep the existing UUID pattern
+        item.referenceId = uuid.v1();
+        item[`${indexName}Id`] = uuid.v1();
+      }
+
+      return item;
+    });
 
     // Enrich all jewelry items in bulk
     if (indexName === 'jewelry') {
@@ -709,7 +747,7 @@ exports.update = async (req, res, next) => {
       const Model =
         mongoose.models['orderModel'] || mongoose.model('orderModel', Schema['order'], 'orders');
       const existingDocument = await Model.findOne({
-        $or: [{ orderId: id }, { referenceId: id }]
+        orderId: id
       });
       if (!existingDocument) {
         return next(new ApiError(404, 'Order not found for updating.', { id }));

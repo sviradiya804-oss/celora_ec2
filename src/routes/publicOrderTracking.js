@@ -123,8 +123,11 @@ function formatProgress(progress) {
 
 /**
  * Helper function to enrich product data
+ * @param {Object} product - Product from order
+ * @param {number} index - Product index
+ * @param {string} currency - Order currency (USD, INR, etc.) - defaults to 'USD'
  */
-async function enrichProductData(product, index) {
+async function enrichProductData(product, index, currency = 'USD') {
   let prodDoc = product.productId && typeof product.productId === 'object' ? product.productId : null;
   const existingDetails = product.productDetails || {};
 
@@ -161,9 +164,9 @@ async function enrichProductData(product, index) {
     material: existingDetails.material || prodDoc?.material || '',
     quantity: quantity,
     price: price,
-    formattedPrice: formatCurrency(price),
+    formattedPrice: formatCurrency(price, currency),
     total: price * quantity,
-    formattedTotal: formatCurrency(price * quantity),
+    formattedTotal: formatCurrency(price * quantity, currency),
     images: images,
     primaryImage: images.length > 0 ? images[0] : null,
     type: product.type || 'jewelry'
@@ -221,7 +224,7 @@ router.post('/track-order', async (req, res) => {
 
     // Enrich product data
     const enrichedProducts = await Promise.all(
-      (order.products || []).map((product, index) => enrichProductData(product, index))
+      (order.products || []).map((product, index) => enrichProductData(product, index, order.currency || 'USD'))
     );
 
     // Format progress
