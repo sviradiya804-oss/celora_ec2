@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const Schema = require('../models/schema');
 const { v4: uuidv4, v1: uuidv1 } = require('uuid');
 const { calculateCartSummary, calculateProductPrice } = require('../utils/cartHelper');
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator');
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -18,6 +19,7 @@ const Cart = mongoose.models.cartModel || mongoose.model('cartModel', new mongoo
 const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', new mongoose.Schema(Schema.jewelry), 'jewelrys');
 const Coupon = mongoose.models.couponModel || mongoose.model('couponModel', new mongoose.Schema(Schema.coupon), 'coupons');
 const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
+const MetalPrice = mongoose.models.MetalPrice || mongoose.model('MetalPrice', new mongoose.Schema(Schema.metalPrice), 'metalprices');
 
 // User model
 let User;
@@ -81,6 +83,40 @@ async function computeCartTotal(cart) {
     ...summary,
     itemsWithPrices: summary.itemsWithDetails
   };
+}
+
+// Helper: Resolve metaldetail ID to actual metal details
+async function resolveMetalDetail(metalIdOrObject) {
+  if (!metalIdOrObject) return null;
+  
+  // If already an object with name, return it
+  if (typeof metalIdOrObject === 'object' && metalIdOrObject.name) {
+    return {
+      id: metalIdOrObject._id || metalIdOrObject.id,
+      name: metalIdOrObject.name,
+      type: metalIdOrObject.MetalType || metalIdOrObject.type,
+      original: metalIdOrObject
+    };
+  }
+  
+  // If it's an ID string/ObjectId, fetch from DB
+  if (typeof metalIdOrObject === 'string' || mongoose.Types.ObjectId.isValid(metalIdOrObject)) {
+    try {
+      const metalDoc = await MetalPrice.findById(metalIdOrObject).lean();
+      if (metalDoc) {
+        return {
+          id: metalDoc._id,
+          name: metalDoc.MetalName || metalDoc.name,
+          type: metalDoc.MetalType || metalDoc.type,
+          original: metalDoc
+        };
+      }
+    } catch (e) {
+      console.warn('Failed to fetch metal details:', e.message);
+    }
+  }
+  
+  return null;
 }
 
 // ============================================================
@@ -339,11 +375,19 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
         // Ring Size
         const ringSize = options.ringsize || customs.ringSize || null;
 
-        // Metal Type
+        // Metal Type - Resolve metaldetail to get actual metal name
         let metalType = customs.metalType || options.metalType;
+        let resolvedMetal = null;
+        
         if (!metalType && options.metaldetail) {
-          // If we have an ID or object, try to use it (or it might need population)
-          metalType = typeof options.metaldetail === 'object' ? options.metaldetail.name : options.metaldetail;
+          // Try to resolve the metaldetail ID to get actual metal details
+          resolvedMetal = await resolveMetalDetail(options.metaldetail);
+          if (resolvedMetal) {
+            metalType = resolvedMetal.name || resolvedMetal.type;
+          } else {
+            // Fallback: if it's an object, use the name property
+            metalType = typeof options.metaldetail === 'object' ? options.metaldetail.name : options.metaldetail;
+          }
         }
 
         // Diamond Type logic (DR/LC)
@@ -401,6 +445,11 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             // New mapped fields
             ringSize: ringSize,
             metalType: metalType,
+            metalDetail: resolvedMetal ? {
+              id: resolvedMetal.id,
+              name: resolvedMetal.name,
+              type: resolvedMetal.type
+            } : null,
             diamondType: diamondType, // Natural/Lab
             packaging: itemData.packaging || null,
             packagingType: product.packagingType || '-'
@@ -410,10 +459,25 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       }
     }
 
+    // Create subOrders from each product (one sub-order per cart item)
+    const orderSubOrders = orderProducts.map(product => ({
+      subOrderId: generateSubOrderId(),
+      productId: product.productId,
+      quantity: product.quantity,
+      type: product.type || 'Premade',
+      priceAtTime: product.priceAtTime,
+      imageUrl: product.imageUrl,
+      productDetails: product.productDetails,
+      engravingDetails: product.engravingDetails || { hasEngraving: false },
+      status: 'Pending',
+      progress: {}
+    }));
+
     const order = new Order({
-      orderId: uuidv1(),
+      orderId: generateOrderId(),
       customer: userId || cart.userId || null,
       products: orderProducts,
+      subOrders: orderSubOrders,
       total: finalTotal,
       subtotal: subtotal,
       discount: discountAmount,

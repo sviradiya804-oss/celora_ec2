@@ -531,18 +531,63 @@ router.get('/:orderId', protect, async (req, res) => {
       } : null,
 
       // Sub-orders — one per item, each with its own status & progress
-      subOrders: (order.subOrders || []).map(sub => ({
-        subOrderId: sub.subOrderId,
-        status: sub.status,
-        productId: sub.productId,
-        quantity: sub.quantity,
-        priceAtTime: sub.priceAtTime,
-        imageUrl: sub.imageUrl,
-        productDetails: sub.productDetails,
-        progress: sub.progress || {},
-        engravingDetails: sub.engravingDetails
-      })),
+      subOrders: (order.subOrders || []).map((sub, idx) => {
+        const unitPrice = sub.priceAtTime || sub.productDetails?.price || sub.price || 0;
+        const quantity = sub.quantity || 1;
+        const totalPrice = unitPrice * quantity;
+        return {
+          subOrderId: sub.subOrderId,
+          status: sub.status,
+          productId: sub.productId,
+          quantity: quantity,
+          unitPrice: unitPrice,
+          totalPrice: totalPrice,
+          itemAmount: totalPrice, // Total amount for this item
+          priceAtTime: sub.priceAtTime,
+          imageUrl: sub.imageUrl,
+          productDetails: sub.productDetails,
+          progress: sub.progress || {},
+          engravingDetails: sub.engravingDetails
+        };
+      }),
       hasSubOrders: Array.isArray(order.subOrders) && order.subOrders.length > 0,
+
+      // Pricing breakdown by product
+      pricingBreakdown: {
+        products: enrichedProducts.map((p, idx) => ({
+          productId: p.id || p.productId,
+          title: p.title || `Product ${idx + 1}`,
+          slug: p.slug || null,
+          quantity: p.quantity || 1,
+          unitPrice: p.price || 0,
+          totalPrice: (p.price || 0) * (p.quantity || 1),
+          currency: order.currency || 'USD'
+        })),
+        subOrders: (order.subOrders || []).map((sub, idx) => {
+          const unitPrice = sub.priceAtTime || sub.productDetails?.price || sub.price || 0;
+          const quantity = sub.quantity || 1;
+          return {
+            subOrderId: sub.subOrderId,
+            productId: sub.productId,
+            title: sub.productDetails?.title || sub.productDetails?.name || `Item ${idx + 1}`,
+            slug: sub.productDetails?.slug || null,
+            quantity: quantity,
+            unitPrice: unitPrice,
+            totalPrice: unitPrice * quantity,
+            status: sub.status,
+            metalDetail: sub.productDetails?.metalDetail || null,
+            currency: order.currency || 'USD'
+          };
+        }),
+        summary: {
+          subtotal: subtotal,
+          discount: discount,
+          shipping: shippingCost,
+          tax: tax,
+          total: order.total,
+          currency: order.currency || 'USD'
+        }
+      },
 
       // Additional info
       invoiceUrl: order.invoicePath,
