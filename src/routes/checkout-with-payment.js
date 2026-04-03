@@ -3,6 +3,7 @@ const router = express.Router();
 const Stripe = require('stripe');
 const mongoose = require('mongoose');
 const Schema = require('../models/schema');
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator');
 const { v4: uuidv4 } = require('uuid');
 const { calculateCartSummary } = require('../utils/cartHelper');
 const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
@@ -208,7 +209,7 @@ router.post('/', async (req, res) => {
       });
       
       orderSubOrders.push({
-        subOrderId: uuidv4(),
+        subOrderId: generateSubOrderId(),
         productId: item.productId,
         quantity: item.quantity || 1,
         type: prod?.type || 'Premade',
@@ -228,7 +229,7 @@ router.post('/', async (req, res) => {
 
     // Create Order from cart
     const newOrder = new Order({
-      orderId: `ORD-${uuidv4()}`,
+      orderId: generateOrderId(),
       customer: cart.userId || null,
       products: orderProducts,
       subOrders: orderSubOrders,

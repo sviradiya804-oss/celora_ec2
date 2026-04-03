@@ -160,6 +160,7 @@ router.get("/status/:orderId", async (req, res) => {
         formattedTotal: '$' + ((priceVal) * (product.quantity || 1)).toFixed(2),
         images: images || [],
         type: product.type || 'jewelry',
+        slug: existingDetails.slug || prodDoc?.slug,
         cadCode: existingDetails.cadCode || prodDoc?.cadCode
       };
     }));

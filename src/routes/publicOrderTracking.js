@@ -169,7 +169,8 @@ async function enrichProductData(product, index, currency = 'USD') {
     formattedTotal: formatCurrency(price * quantity, currency),
     images: images,
     primaryImage: images.length > 0 ? images[0] : null,
-    type: product.type || 'jewelry'
+    type: product.type || 'jewelry',
+    slug: existingDetails.slug || prodDoc?.slug
   };
 }
 

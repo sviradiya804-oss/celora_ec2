@@ -108,6 +108,7 @@ router.get('/:orderId', async (req, res) => {
             category: populated.category || existingDetails.category,
             material: populated.material || existingDetails.material,
             cadCode: populated.cadCode || existingDetails.cadCode,
+            slug: populated.slug || existingDetails.slug,
             availableMetals: populated.availableMetals || existingDetails.availableMetals,
             pricing: populated.pricing || existingDetails.pricing
           });
@@ -138,6 +139,7 @@ router.get('/:orderId', async (req, res) => {
               category: doc.category || existingDetails.category,
               material: doc.material || existingDetails.material,
               cadCode: doc.cadCode || existingDetails.cadCode,
+              slug: doc.slug || existingDetails.slug,
               availableMetals: doc.availableMetals || existingDetails.availableMetals,
               pricing: doc.pricing || existingDetails.pricing
             });
@@ -156,6 +158,79 @@ router.get('/:orderId', async (req, res) => {
       }));
     }
 
+    // Similarly enrich subOrders with product details (including slug)
+    if (Array.isArray(fullOrder.subOrders)) {
+      fullOrder.subOrders = await Promise.all(fullOrder.subOrders.map(async (s) => {
+        const existingDetails = s.productDetails || {};
+
+        // If productId is populated, merge selective fields into productDetails
+        if (s.productId && typeof s.productId === 'object') {
+          const populated = s.productId;
+          const rawImages = populated.images || existingDetails.images || populated.imageUrl || existingDetails.imageUrl;
+          const imagesArr = normalizeImagesField(rawImages);
+          const firstImage = imagesArr.length > 0 ? imagesArr[0] : (populated.imageUrl || existingDetails.imageUrl || null);
+
+          const merged = Object.assign({}, existingDetails, {
+            _id: populated._id,
+            title: populated.title || populated.name,
+            name: populated.name || populated.title,
+            description: populated.description || existingDetails.description,
+            images: imagesArr,
+            imageUrl: firstImage,
+            price: existingDetails.price || populated.price || 0,
+            category: populated.category || existingDetails.category,
+            material: populated.material || existingDetails.material,
+            cadCode: populated.cadCode || existingDetails.cadCode,
+            slug: populated.slug || existingDetails.slug,
+            availableMetals: populated.availableMetals || existingDetails.availableMetals,
+            pricing: populated.pricing || existingDetails.pricing
+          });
+
+          return Object.assign({}, s, { productDetails: merged, productId: populated, imageUrl: firstImage });
+        }
+
+        // Not populated: attempt to fetch from known product collections
+        try {
+          let doc = null;
+          if (s.productId) {
+            doc = await Jewelry.findById(s.productId).lean();
+            if (!doc) doc = await Product.findById(s.productId).lean();
+          }
+
+          if (doc) {
+            const rawImages = doc.images || doc.imageUrl || existingDetails.images || existingDetails.imageUrl;
+            const imagesArr = normalizeImagesField(rawImages);
+            const firstImage = imagesArr.length > 0 ? imagesArr[0] : (doc.imageUrl || existingDetails.imageUrl || null);
+            const merged = Object.assign({}, existingDetails, {
+              _id: doc._id,
+              title: doc.title || doc.name,
+              name: doc.name || doc.title,
+              description: doc.description || existingDetails.description,
+              images: imagesArr,
+              imageUrl: firstImage,
+              price: existingDetails.price || doc.price || 0,
+              category: doc.category || existingDetails.category,
+              material: doc.material || existingDetails.material,
+              cadCode: doc.cadCode || existingDetails.cadCode,
+              slug: doc.slug || existingDetails.slug,
+              availableMetals: doc.availableMetals || existingDetails.availableMetals,
+              pricing: doc.pricing || existingDetails.pricing
+            });
+
+            return Object.assign({}, s, { productDetails: merged, productId: doc, imageUrl: firstImage });
+          }
+        } catch (e) {
+          console.warn('Failed to fetch product doc for suborder merge', e.message);
+        }
+
+        // Fallback: normalize whatever exists in productDetails
+        const rawImages = existingDetails.images || existingDetails.imageUrl;
+        const imagesArr = normalizeImagesField(rawImages);
+        const firstImage = imagesArr.length > 0 ? imagesArr[0] : (existingDetails.imageUrl || null);
+        return Object.assign({}, s, { productDetails: Object.assign({}, existingDetails, { images: imagesArr, imageUrl: firstImage }), imageUrl: firstImage });
+      }));
+    }
+
     // Surface payment details at top level for convenience
     fullOrder.payment = fullOrder.paymentDetails || {};
 
@@ -168,6 +243,76 @@ router.get('/:orderId', async (req, res) => {
     if (!fullOrder.paymentMethod && fullOrder.paymetmethod) {
       fullOrder.paymentMethod = fullOrder.paymetmethod;
     }
+
+    // Add product-wise pricing breakdown for clarity
+    const orderSubtotal = fullOrder.subtotal || fullOrder.total || 0;
+    const orderTotal = fullOrder.total || 0;
+    
+    // Count total items for backward compatibility price calculation
+    const totalProductItems = (fullOrder.products || []).reduce((sum, p) => sum + (p.quantity || 1), 0);
+    const totalSubOrderItems = (fullOrder.subOrders || []).reduce((sum, s) => sum + (s.quantity || 1), 0);
+    
+    const productBreakdown = (fullOrder.products || []).map((p, idx) => {
+      // Try multiple sources for price (for backward compatibility)
+      let unitPrice = p.priceAtTime || p.productDetails?.price || p.price || 0;
+      
+      // If no price found and we have order total, estimate from total
+      if (unitPrice === 0 && orderTotal > 0 && totalProductItems > 0) {
+        unitPrice = orderTotal / totalProductItems;
+      }
+      
+      const quantity = p.quantity || 1;
+      const totalPrice = unitPrice * quantity;
+      
+      return {
+        productId: p.productId,
+        title: p.productDetails?.title || p.productDetails?.name || `Product ${idx + 1}`,
+        slug: p.productDetails?.slug || null,
+        quantity: quantity,
+        unitPrice: Math.round(unitPrice * 100) / 100, // Round to 2 decimals
+        totalPrice: Math.round(totalPrice * 100) / 100, // Round to 2 decimals
+        variant: p.productDetails?.selectedVariant || null,
+        metalType: p.productDetails?.metalType || null
+      };
+    });
+
+    // Add same breakdown for subOrders with enhanced details
+    const subOrderBreakdown = (fullOrder.subOrders || []).map((s, idx) => {
+      // Try multiple sources for price (for backward compatibility)
+      let unitPrice = s.priceAtTime || s.productDetails?.price || s.price || 0;
+      
+      // If no price found and we have order total, estimate from total
+      if (unitPrice === 0 && orderTotal > 0 && totalSubOrderItems > 0) {
+        unitPrice = orderTotal / totalSubOrderItems;
+      }
+      
+      const quantity = s.quantity || 1;
+      const totalPrice = unitPrice * quantity;
+      
+      return {
+        subOrderId: s.subOrderId,
+        productId: s.productId,
+        title: s.productDetails?.title || s.productDetails?.name || `Item ${idx + 1}`,
+        slug: s.productDetails?.slug || null,
+        quantity: quantity,
+        unitPrice: Math.round(unitPrice * 100) / 100, // Round to 2 decimals
+        totalPrice: Math.round(totalPrice * 100) / 100, // Round to 2 decimals
+        itemAmount: Math.round(totalPrice * 100) / 100, // Explicit item total amount
+        status: s.status,
+        variant: s.productDetails?.selectedVariant || null,
+        metalDetail: s.productDetails?.metalDetail || null,
+        metalType: s.productDetails?.metalType || null
+      };
+    });
+
+    // Include pricing summary
+    fullOrder.pricingBreakdown = {
+      products: productBreakdown,
+      subOrders: subOrderBreakdown,
+      subtotal: fullOrder.subtotal || fullOrder.total,
+      discount: fullOrder.discount || 0,
+      total: fullOrder.total || 0
+    };
 
     res.json({
       success: true,
@@ -585,11 +730,41 @@ router.get('/:orderId/suborders', async (req, res) => {
     const order = await Order.findOne({ orderId: req.params.orderId });
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
+    // Smart price calculation for backward compatibility
+    const orderTotal = order.total || 0;
+    const totalSubOrderItems = (order.subOrders || []).reduce((sum, s) => sum + (s.quantity || 1), 0);
+
+    // Enhance suborders with pricing details
+    const enhancedSubOrders = (order.subOrders || []).map((s, idx) => {
+      let unitPrice = s.priceAtTime || s.productDetails?.price || s.price || 0;
+      
+      // If no price found and we have order total, estimate from total
+      if (unitPrice === 0 && orderTotal > 0 && totalSubOrderItems > 0) {
+        unitPrice = orderTotal / totalSubOrderItems;
+      }
+      
+      const quantity = s.quantity || 1;
+      const totalPrice = unitPrice * quantity;
+      
+      return {
+        ...s.toObject ? s.toObject() : s,
+        unitPrice: Math.round(unitPrice * 100) / 100,
+        totalPrice: Math.round(totalPrice * 100) / 100,
+        itemAmount: Math.round(totalPrice * 100) / 100, // Explicit item total
+        title: s.productDetails?.title || s.productDetails?.name || `Item ${idx + 1}`,
+        slug: s.productDetails?.slug || null,
+        metalDetail: s.productDetails?.metalDetail || null,
+        metalType: s.productDetails?.metalType || null
+      };
+    });
+
     res.json({
       success: true,
       orderId: order.orderId,
       mainStatus: order.status,
-      subOrders: order.subOrders || []
+      totalAmount: order.total,
+      subOrderCount: enhancedSubOrders.length,
+      subOrders: enhancedSubOrders
     });
   } catch (error) {
     console.error('Error fetching sub-orders:', error);
