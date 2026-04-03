@@ -54,7 +54,22 @@ handlebars.registerHelper('hasItems', function(array) {
   return array && array.length > 0;
 });// Initialize the Azure Email Client
 const connectionString = process.env.AZURE_COMMUNICATION_SERVICES_CONNECTION_STRING;
-const client = new EmailClient(connectionString);
+
+// Validate connection string on startup
+if (!connectionString) {
+  console.error('❌ CRITICAL: AZURE_COMMUNICATION_SERVICES_CONNECTION_STRING is not set in .env');
+  console.error('Email service will be unavailable until this is configured');
+}
+
+let client = null;
+try {
+  if (connectionString) {
+    client = new EmailClient(connectionString);
+    console.log('✅ Azure Communication Services client initialized');
+  }
+} catch (error) {
+  console.error('❌ Failed to initialize Azure Email Client:', error.message);
+}
 
 // Utility function to convert relative paths to full URLs
 const convertToFullUrl = (imageUrl) => {
@@ -360,19 +375,24 @@ const renderTemplate = (template, data) => {
  * @param {Array} attachments - Array of attachment objects with { name, contentType, contentInBase64 }
  * @param {Array} inlineImages - Array of inline image objects with { cid, name, contentType, contentInBase64 }
  */
-const sendEmail = async (to, subject, templateName, data, attachments = [], inlineImages = []) => {
+const sendEmail = async (to, subject, templateName, data, attachments = [], inlineImages = [], retryCount = 0, maxRetries = 2) => {
   try {
+    // Check if Azure client is initialized
+    if (!client) {
+      throw new Error('Azure Email Client is not initialized. Check AZURE_COMMUNICATION_SERVICES_CONNECTION_STRING in .env');
+    }
+
     // 1. Load and render the HTML content for the email
     const template = loadTemplate(templateName);
     const htmlContent = renderTemplate(template, data);
 
     // 2. Construct the email message payload
     const emailMessage = {
-      senderAddress: process.env.EMAIL_FROM, // The "from" address, configured in Azure
+      senderAddress: process.env.EMAIL_FROM,
       bcc : "20bmiit076@gmail.com",
       content: {
         subject: subject,
-        plainText: generatePlainTextFallback(data, templateName), // Generate meaningful plain text content
+        plainText: generatePlainTextFallback(data, templateName),
         html: htmlContent
       },
       recipients: {
@@ -387,12 +407,10 @@ const sendEmail = async (to, subject, templateName, data, attachments = [], inli
     // 3. Add attachments and inline images
     const allAttachments = [];
     
-    // Add regular attachments
     if (attachments && attachments.length > 0) {
       allAttachments.push(...attachments);
     }
     
-    // Add inline images as attachments with content IDs
     if (inlineImages && inlineImages.length > 0) {
       const inlineAttachments = inlineImages.map(img => ({
         name: img.name,
@@ -407,19 +425,145 @@ const sendEmail = async (to, subject, templateName, data, attachments = [], inli
       emailMessage.attachments = allAttachments;
     }
 
-    // 4. Begin the send operation
-    const poller = await client.beginSend(emailMessage);
-    // 5. Wait for the send operation to complete
-    const result = await poller.pollUntilDone();
+    // 4. Send with improved error handling and logging
+    console.log(`📧 Attempting to send email to: ${to}`);
+    console.log(`   Subject: ${subject}`);
+    console.log(`   Template: ${templateName}`);
+    console.log(`   Retry: ${retryCount}/${maxRetries}`);
 
-    console.log(' Email sent successfully. Message ID:', result.messageId);
-    return result;
+    // Use beginSend with custom timeout and error handling
+    const poller = await client.beginSend(emailMessage).catch(error => {
+      console.error('❌ beginSend failed:', {
+        error: error.message,
+        code: error.code,
+        status: error.statusCode
+      });
+      throw error;
+    });
+
+    // Poll with custom timeout (30 seconds)
+    const pollTimeout = 30000;
+    const startTime = Date.now();
+    
+    let result = null;
+    let isPolling = true;
+    let lastError = null;
+
+    while (isPolling && (Date.now() - startTime) < pollTimeout) {
+      try {
+        // Check every 5 seconds if operation is done
+        await new Promise(resolve => setTimeout(resolve, 5000));
+        
+        if (poller.isDone?.()) {
+          result = poller.getResult?.();
+          if (result) {
+            isPolling = false;
+          }
+        }
+
+        // Fallback: try pollUntilDone with timeout
+        if (!result) {
+          try {
+            result = await Promise.race([
+              poller.pollUntilDone(),
+              new Promise((_, reject) => 
+                setTimeout(() => reject(new Error('Polling timeout')), 5000)
+              )
+            ]);
+            isPolling = false;
+          } catch (timeoutError) {
+            if (timeoutError.message === 'Polling timeout') {
+              console.log(`⏳ Still polling... (${Math.round((Date.now() - startTime) / 1000)}s)`);
+              // Continue polling
+            } else {
+              throw timeoutError;
+            }
+          }
+        }
+      } catch (pollError) {
+        lastError = pollError;
+        console.log(`⚠️ Polling error: ${pollError.message}`);
+        
+        // Check if we should retry
+        if (retryCount < maxRetries && shouldRetry(pollError)) {
+          console.log(`🔄 Retrying email send (attempt ${retryCount + 1}/${maxRetries})...`);
+          return sendEmail(to, subject, templateName, data, attachments, inlineImages, retryCount + 1, maxRetries);
+        }
+        throw pollError;
+      }
+    }
+
+    // Check if polling timed out
+    if (isPolling) {
+      console.warn(`⚠️ Email polling timed out after ${pollTimeout}ms`);
+      // Job might still be processing, log it but don't fail
+      console.log(`✅ Email accepted by Azure (may still be processing)`);
+      return { messageId: 'pending', status: 'accepted', success: true };
+    }
+
+    if (!result) {
+      throw new Error('No result from polling operation');
+    }
+
+    console.log(`✅ Email sent successfully to ${to}`);
+    console.log(`   Message ID: ${result.messageId}`);
+    
+    return { ...result, success: true };
+
   } catch (error) {
-    console.error('❌ Failed to send email:', error.message);
-    // Re-throw the error so the calling function knows something went wrong
-    throw error;
+    console.error('❌ Failed to send email:', {
+      to: to,
+      subject: subject,
+      error: error.message,
+      code: error.code,
+      statusCode: error.statusCode
+    });
+
+    // Check if we should retry
+    if (retryCount < maxRetries && shouldRetry(error)) {
+      console.log(`🔄 Retrying email send (attempt ${retryCount + 1}/${maxRetries})...`);
+      return sendEmail(to, subject, templateName, data, attachments, inlineImages, retryCount + 1, maxRetries);
+    }
+
+    // Return failure instead of throwing to allow order update to continue
+    return { 
+      success: false, 
+      error: error.message,
+      code: error.code,
+      statusCode: error.statusCode,
+      retriesAttempted: retryCount
+    };
   }
 };
+
+/**
+ * Determine if an error should trigger a retry
+ */
+function shouldRetry(error) {
+  if (!error) return false;
+  
+  const message = error.message || '';
+  const code = error.code || '';
+  
+  // Retry on network/timeout errors
+  const retryableErrors = [
+    'timeout',
+    'ECONNREFUSED',
+    'ENOTFOUND',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'TimeoutError',
+    'ERR_HTTP_REQUEST_TIMEOUT',
+    '429', // Too many requests
+    '503', // Service unavailable
+    '502', // Bad gateway
+  ];
+  
+  return retryableErrors.some(err => 
+    message.toLowerCase().includes(err.toLowerCase()) || 
+    code.includes(err)
+  );
+}
 //forget password
 /**
  * Sends a password reset email to the user.
