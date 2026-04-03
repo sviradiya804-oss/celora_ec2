@@ -5,6 +5,8 @@ const Schema = require('../models/schema.js');
 const generateInvoice = require('../utils/generateInvoice');
 const { sendInvoiceEmail } = require('../utils/emailService');
 const path = require('path');
+const multer = require('multer');
+const { uploadToAzureBlob } = require('../services/azureStorageService');
 
 // Create models
 const Order = mongoose.models.orderModel || mongoose.model('orderModel', Schema.order, 'orders');
@@ -13,6 +15,21 @@ const productSchema = new mongoose.Schema(Schema.product);
 const jewelrySchema = new mongoose.Schema(Schema.jewelry);
 const Product = mongoose.models.productModel || mongoose.model('productModel', productSchema, 'products');
 const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', jewelrySchema, 'jewelrys');
+
+// Configure multer for file uploads (same as payment.js)
+const storage = multer.memoryStorage();
+const fileFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (ext !== '.jpg' && ext !== '.jpeg' && ext !== '.png' && ext !== '.gif') {
+    return cb(new Error('Only image files are allowed'), false);
+  }
+  cb(null, true);
+};
+const upload = multer({
+  storage: storage,
+  fileFilter: fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit
+});
 
 // Get user orders
 router.get('/user/:userId', async (req, res) => {
@@ -580,19 +597,25 @@ router.get('/:orderId/suborders', async (req, res) => {
   }
 });
 
-// PUT /:orderId/suborder/:subOrderId/status — update one sub-order's status
+// PUT /:orderId/suborder/:subOrderId/status — update one sub-order's status and send email
 // Also auto-updates the main order:
 //   • If ALL sub-orders are Delivered → main order → Delivered
 //   • Otherwise main order stays as-is (managed separately via /:orderId/status)
-router.put('/:orderId/suborder/:subOrderId/status', async (req, res) => {
+//   • Sends email with MAIN ORDER ID prominent in all communications
+router.put('/:orderId/suborder/:subOrderId/status', upload.single('statusImage'), async (req, res) => {
   try {
     const { orderId, subOrderId } = req.params;
     const {
       newStatus,
-      images = [],
       trackingId,
-      trackingLink
+      trackingLink,
+      statusMessage
     } = req.body;
+
+    // DEBUG LOGGING
+    console.log(`[DEBUG] PUT /orders/${orderId}/suborder/${subOrderId}/status`);
+    console.log(`[DEBUG] Looking for order: "${orderId}"`);
+    console.log(`[DEBUG] Looking for suborder: "${subOrderId}"`);
 
     const VALID_STATUSES = ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'];
     if (!newStatus || !VALID_STATUSES.includes(newStatus)) {
@@ -604,8 +627,28 @@ router.put('/:orderId/suborder/:subOrderId/status', async (req, res) => {
     const order = await Order.findOne({ orderId });
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
+    console.log(`[DEBUG] Found order: ${orderId}, suborders: ${order.subOrders.length}`);
+    order.subOrders.forEach((sub, idx) => {
+      console.log(`[DEBUG]   [${idx}] subOrderId: "${sub.subOrderId}" | Match: ${sub.subOrderId === subOrderId}`);
+    });
+
     const subOrder = order.subOrders.find(s => s.subOrderId === subOrderId);
     if (!subOrder) return res.status(404).json({ error: 'Sub-order not found' });
+
+    // Upload image to Azure if provided (multipart/form-data file upload)
+    let azureImageUrl = null;
+    let images = [];
+    if (req.file) {
+      try {
+        console.log("✅ Uploading sub-order status image to Azure...");
+        azureImageUrl = await uploadToAzureBlob(req.file.buffer, req.file.originalname, 'order-status-images');
+        images = [azureImageUrl];
+        console.log("✅ Sub-order status image uploaded to Azure:", azureImageUrl);
+      } catch (uploadError) {
+        console.error("❌ Failed to upload sub-order status image to Azure:", uploadError);
+        // Continue without image rather than failing the whole request
+      }
+    }
 
     // Update sub-order status
     subOrder.status = newStatus;
@@ -647,6 +690,79 @@ router.put('/:orderId/suborder/:subOrderId/status', async (req, res) => {
     order.updatedOn = new Date();
     await order.save();
 
+    // ========== SEND EMAIL WITH MAIN ORDER ID ==========
+    let emailSent = false;
+    let emailLog = null;
+
+    try {
+      const User = mongoose.models.userModel || mongoose.model('userModel', Schema.user, 'users');
+      const customer = await User.findById(order.customer);
+
+      if (customer && customer.email) {
+        const { sendUnifiedOrderEmail } = require('../utils/unifiedEmailService');
+
+        // Prepare email data with MAIN ORDER ID prominent
+        const emailData = {
+          customerEmail: customer.email,
+          customerName: customer.name || 'Valued Customer',
+          orderId: order.orderId,                    // ← MAIN ORDER ID (REQUIRED in all emails)
+          subOrderId: subOrder.subOrderId,           // ← SUB-ORDER ID reference
+          newStatus: newStatus,
+          statusMessage: statusMessage || getDefaultStatusMessage(newStatus),
+          total: order.total || 0,
+          
+          // Include context showing other sub-orders
+          subOrderCount: order.subOrders.length,
+          updatedSubOrderCount: 1,  // This specific sub-order is being updated
+          subOrders: order.subOrders.map(s => ({
+            subOrderId: s.subOrderId,
+            status: s.status,
+            productId: s.productId,
+            isCurrentSubOrder: s.subOrderId === subOrderId,
+            // Add item display info for template
+            itemCount: order.subOrders.length,
+            updatedItemCount: 1
+          })),
+          
+          // Product details
+          products: [subOrder],
+          images: images || [],
+          
+          // Tracking info for delivery stages
+          trackingInfo: {
+            trackingId: trackingId || null,
+            trackingLink: trackingLink || null,
+            hasTracking: !!(trackingId || trackingLink)
+          },
+          
+          showNextSteps: true,
+          isSubOrderUpdate: true  // Flag for template to show this is sub-order specific
+        };
+
+        // Send email
+        const emailResult = await sendUnifiedOrderEmail(emailData);
+        emailSent = emailResult.success;
+
+        // Log email in order's emailLog
+        if (!order.emailLog) order.emailLog = [];
+        emailLog = {
+          stage: `SubOrder-${subOrderId}-${newStatus}`,
+          sentAt: new Date(),
+          success: emailResult.success,
+          subOrderId: subOrderId,
+          imagesCount: images.length,
+          error: emailResult.success ? null : emailResult.error
+        };
+        order.emailLog.push(emailLog);
+        await order.save();
+
+        console.log(`✅ Email sent for sub-order ${subOrderId} update to ${newStatus} with main Order ID: ${orderId}`);
+      }
+    } catch (emailError) {
+      console.error(`⚠️ Email failed for sub-order ${subOrderId}:`, emailError.message);
+      // Don't fail the request if email fails - order is still updated
+    }
+
     res.json({
       success: true,
       message: `Sub-order ${subOrderId} updated to ${newStatus}`,
@@ -660,12 +776,29 @@ router.put('/:orderId/suborder/:subOrderId/status', async (req, res) => {
         subOrderId: s.subOrderId,
         status: s.status,
         productId: s.productId
-      }))
+      })),
+      emailSent: emailSent,
+      emailLog: emailLog || null
     });
   } catch (error) {
     console.error('Error updating sub-order status:', error);
     res.status(500).json({ error: 'Failed to update sub-order status', details: error.message });
   }
 });
+
+/**
+ * Helper function to get default status message
+ */
+function getDefaultStatusMessage(status) {
+  const messages = {
+    'Confirmed': 'Your order has been confirmed and is being prepared for manufacturing.',
+    'Manufacturing': 'Your jewelry is being carefully crafted by our master artisans.',
+    'Quality Assurance': 'We are conducting quality checks to ensure your piece meets our standards.',
+    'Out For Delivery': 'Your precious item is on its way to you!',
+    'Delivered': 'Your order has been delivered. Thank you for your business!',
+    'Cancelled': 'This order has been cancelled.'
+  };
+  return messages[status] || `Your order status has been updated to ${status}.`;
+}
 
 module.exports = router;
