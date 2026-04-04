@@ -1462,10 +1462,51 @@ exports.findOne = async (req, res, next) => {
       }
     }
 
-    const document = await Model.findOne(query);
+    let query_chain = Model.findOne(query);
+    
+    let document = await query_chain.lean();
 
     if (!document) {
       return next(new ApiError(404, 'Document not found', { id }));
+    }
+
+    // Add pricingBreakdown for orders
+    if (indexName === 'order') {
+      const orderTotal = document.total || 0;
+      const totalSubOrderItems = (document.subOrders || []).reduce((sum, s) => sum + (s.quantity || 1), 0);
+
+      const subOrderBreakdown = (document.subOrders || []).map((s, idx) => {
+        let unitPrice = s.priceAtTime || s.productDetails?.price || s.price || 0;
+        
+        if (unitPrice === 0 && orderTotal > 0 && totalSubOrderItems > 0) {
+          unitPrice = orderTotal / totalSubOrderItems;
+        }
+        
+        const quantity = s.quantity || 1;
+        const totalPrice = unitPrice * quantity;
+        
+        return {
+          subOrderId: s.subOrderId,
+          productId: s.productId,
+          title: s.productDetails?.title || s.productDetails?.name || `Item ${idx + 1}`,
+          slug: s.productDetails?.slug || null,
+          quantity: quantity,
+          unitPrice: Math.round(unitPrice * 100) / 100,
+          totalPrice: Math.round(totalPrice * 100) / 100,
+          itemAmount: Math.round(totalPrice * 100) / 100,
+          status: s.status,
+          variant: s.productDetails?.selectedVariant || null,
+          metalDetail: s.productDetails?.metalDetail || null,
+          metalType: s.productDetails?.metalType || null
+        };
+      });
+
+      document.pricingBreakdown = {
+        subOrders: subOrderBreakdown,
+        subtotal: document.subtotal || document.total,
+        discount: document.discount || 0,
+        total: document.total
+      };
     }
 
     res.status(200).json(document);

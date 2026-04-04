@@ -36,7 +36,6 @@ router.get('/user/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
     const orders = await Order.find({ customer: userId })
-      .populate('products.productId')
       .sort({ createdOn: -1 });
 
     res.json({
@@ -53,9 +52,8 @@ router.get('/user/:userId', async (req, res) => {
 router.get('/:orderId', async (req, res) => {
   try {
     const { orderId } = req.params;
-    // Populate product refs and customer for richer output
+    // Populate customer for richer output
     const order = await Order.findOne({ orderId })
-      .populate('products.productId')
       .populate('customer');
 
     if (!order) {
@@ -65,8 +63,6 @@ router.get('/:orderId', async (req, res) => {
     // Convert to plain object so we can safely modify/augment before returning
     const fullOrder = order.toObject({ getters: true, virtuals: false });
 
-    // Ensure products array contains comprehensive productDetails.
-    // If products.productId was populated, merge selective fields into productDetails
     function normalizeImagesField(imgs) {
       if (!imgs) return [];
       if (Array.isArray(imgs)) {
@@ -85,80 +81,7 @@ router.get('/:orderId', async (req, res) => {
       return [];
     }
 
-    if (Array.isArray(fullOrder.products)) {
-      // Map products asynchronously because we may need to fetch fallback docs
-      fullOrder.products = await Promise.all(fullOrder.products.map(async (p) => {
-        const existingDetails = p.productDetails || {};
-
-        // If already populated (productId contains an object), use it
-        if (p.productId && typeof p.productId === 'object') {
-          const populated = p.productId;
-          const rawImages = populated.images || existingDetails.images || populated.imageUrl || existingDetails.imageUrl;
-          const imagesArr = normalizeImagesField(rawImages);
-          const firstImage = imagesArr.length > 0 ? imagesArr[0] : (populated.imageUrl || existingDetails.imageUrl || null);
-
-          const merged = Object.assign({}, existingDetails, {
-            _id: populated._id,
-            title: populated.title || populated.name,
-            name: populated.name || populated.title,
-            description: populated.description || existingDetails.description,
-            images: imagesArr,
-            imageUrl: firstImage,
-            price: existingDetails.price || populated.price || 0,
-            category: populated.category || existingDetails.category,
-            material: populated.material || existingDetails.material,
-            cadCode: populated.cadCode || existingDetails.cadCode,
-            slug: populated.slug || existingDetails.slug,
-            availableMetals: populated.availableMetals || existingDetails.availableMetals,
-            pricing: populated.pricing || existingDetails.pricing
-          });
-
-          return Object.assign({}, p, { productDetails: merged, productId: populated, imageUrl: firstImage });
-        }
-
-        // Not populated: attempt to fetch from known product collections
-        try {
-          let doc = null;
-          if (p.productId) {
-            doc = await Jewelry.findById(p.productId).lean();
-            if (!doc) doc = await Product.findById(p.productId).lean();
-          }
-
-          if (doc) {
-            const rawImages = doc.images || doc.imageUrl || existingDetails.images || existingDetails.imageUrl;
-            const imagesArr = normalizeImagesField(rawImages);
-            const firstImage = imagesArr.length > 0 ? imagesArr[0] : (doc.imageUrl || existingDetails.imageUrl || null);
-            const merged = Object.assign({}, existingDetails, {
-              _id: doc._id,
-              title: doc.title || doc.name,
-              name: doc.name || doc.title,
-              description: doc.description || existingDetails.description,
-              images: imagesArr,
-              imageUrl: firstImage,
-              price: existingDetails.price || doc.price || 0,
-              category: doc.category || existingDetails.category,
-              material: doc.material || existingDetails.material,
-              cadCode: doc.cadCode || existingDetails.cadCode,
-              slug: doc.slug || existingDetails.slug,
-              availableMetals: doc.availableMetals || existingDetails.availableMetals,
-              pricing: doc.pricing || existingDetails.pricing
-            });
-
-            return Object.assign({}, p, { productDetails: merged, productId: doc, imageUrl: firstImage });
-          }
-        } catch (e) {
-          console.warn('Failed to fetch product doc for order merge', e.message);
-        }
-
-        // Fallback: normalize whatever exists in productDetails
-        const rawImages = existingDetails.images || existingDetails.imageUrl;
-        const imagesArr = normalizeImagesField(rawImages);
-        const firstImage = imagesArr.length > 0 ? imagesArr[0] : (existingDetails.imageUrl || null);
-        return Object.assign({}, p, { productDetails: Object.assign({}, existingDetails, { images: imagesArr, imageUrl: firstImage }), imageUrl: firstImage });
-      }));
-    }
-
-    // Similarly enrich subOrders with product details (including slug)
+    // Enrich subOrders with product details (including slug)
     if (Array.isArray(fullOrder.subOrders)) {
       fullOrder.subOrders = await Promise.all(fullOrder.subOrders.map(async (s) => {
         const existingDetails = s.productDetails || {};
@@ -244,39 +167,10 @@ router.get('/:orderId', async (req, res) => {
       fullOrder.paymentMethod = fullOrder.paymetmethod;
     }
 
-    // Add product-wise pricing breakdown for clarity
-    const orderSubtotal = fullOrder.subtotal || fullOrder.total || 0;
+    // Add pricing breakdown for subOrders
     const orderTotal = fullOrder.total || 0;
-    
-    // Count total items for backward compatibility price calculation
-    const totalProductItems = (fullOrder.products || []).reduce((sum, p) => sum + (p.quantity || 1), 0);
     const totalSubOrderItems = (fullOrder.subOrders || []).reduce((sum, s) => sum + (s.quantity || 1), 0);
-    
-    const productBreakdown = (fullOrder.products || []).map((p, idx) => {
-      // Try multiple sources for price (for backward compatibility)
-      let unitPrice = p.priceAtTime || p.productDetails?.price || p.price || 0;
-      
-      // If no price found and we have order total, estimate from total
-      if (unitPrice === 0 && orderTotal > 0 && totalProductItems > 0) {
-        unitPrice = orderTotal / totalProductItems;
-      }
-      
-      const quantity = p.quantity || 1;
-      const totalPrice = unitPrice * quantity;
-      
-      return {
-        productId: p.productId,
-        title: p.productDetails?.title || p.productDetails?.name || `Product ${idx + 1}`,
-        slug: p.productDetails?.slug || null,
-        quantity: quantity,
-        unitPrice: Math.round(unitPrice * 100) / 100, // Round to 2 decimals
-        totalPrice: Math.round(totalPrice * 100) / 100, // Round to 2 decimals
-        variant: p.productDetails?.selectedVariant || null,
-        metalType: p.productDetails?.metalType || null
-      };
-    });
 
-    // Add same breakdown for subOrders with enhanced details
     const subOrderBreakdown = (fullOrder.subOrders || []).map((s, idx) => {
       // Try multiple sources for price (for backward compatibility)
       let unitPrice = s.priceAtTime || s.productDetails?.price || s.price || 0;
@@ -307,7 +201,6 @@ router.get('/:orderId', async (req, res) => {
 
     // Include pricing summary
     fullOrder.pricingBreakdown = {
-      products: productBreakdown,
       subOrders: subOrderBreakdown,
       subtotal: fullOrder.subtotal || fullOrder.total,
       discount: fullOrder.discount || 0,
@@ -616,7 +509,7 @@ router.put('/:orderId/status', async (req, res) => {
       newStatus: newStatus,
       statusMessage: statusMessage || `Your order status has been updated to ${newStatus}.`,
       total: order.total || 0,
-      products: order.products || [],
+      subOrders: order.subOrders || [],
       images: images,
       showNextSteps: true
     };

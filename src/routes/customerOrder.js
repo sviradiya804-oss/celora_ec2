@@ -40,9 +40,8 @@ router.get("/status/:orderId", async (req, res) => {
       return [];
     }
 
-    // Find order by orderId and populate product refs and customer
+    // Find order by orderId and populate customer
     const order = await Order.findOne({ orderId })
-      .populate('products.productId')
       .populate('customer', 'firstName lastName email')
       .select('-__v -updatedBy'); // Exclude internal fields
 
@@ -125,45 +124,30 @@ router.get("/status/:orderId", async (req, res) => {
       return progressSteps;
     };
 
-    // Format products for display (use populated product info when available)
-    const formattedProducts = await Promise.all(order.products.map(async (product, index) => {
-      let prodDoc = product.productId && typeof product.productId === 'object' ? product.productId : null;
-      const existingDetails = product.productDetails || {};
-
-      // If not populated, try to fetch product from Jewelry then Product
-      if (!prodDoc && product.productId) {
-        try {
-          prodDoc = await mongoose.model('jewelryModel')?.findById(product.productId).lean() || await mongoose.model('productModel')?.findById(product.productId).lean();
-        } catch (e) {
-          // ignore
-        }
-      }
-
-      // Resolve images: prefer explicit item imageUrl, then productDetails.images, then populated product images
-      let images = [];
-      if (product.imageUrl) images = [product.imageUrl];
-      else if (existingDetails.images && existingDetails.images.length) images = existingDetails.images;
-      else if (prodDoc) images = normalizeImagesField(prodDoc.images || prodDoc.imageUrl || existingDetails.images || existingDetails.imageUrl);
-
-      const priceVal = product.priceAtTime || existingDetails.price || prodDoc?.price || 0;
+    // Format items from subOrders for display
+    const formattedProducts = (order.subOrders || []).map((sub, index) => {
+      const existingDetails = sub.productDetails || {};
+      const images = sub.imageUrl ? [sub.imageUrl] : (existingDetails.images || []);
+      const priceVal = sub.priceAtTime || existingDetails.price || 0;
 
       return {
-        id: prodDoc?._id || product.productId || `product-${index}`,
-        title: existingDetails.title || existingDetails.name || prodDoc?.title || prodDoc?.name || `Product ${index + 1}`,
-        description: existingDetails.description || prodDoc?.description || '',
-        category: existingDetails.category || prodDoc?.category || '',
-        material: existingDetails.material || prodDoc?.material || '',
-        quantity: product.quantity || 1,
+        id: sub.productId || `item-${index}`,
+        title: existingDetails.title || existingDetails.name || `Item ${index + 1}`,
+        description: existingDetails.description || '',
+        category: existingDetails.category || '',
+        material: existingDetails.material || '',
+        quantity: sub.quantity || 1,
         price: priceVal,
-        formattedPrice: '$' + (priceVal).toFixed(2),
-        total: (priceVal) * (product.quantity || 1),
-        formattedTotal: '$' + ((priceVal) * (product.quantity || 1)).toFixed(2),
-        images: images || [],
-        type: product.type || 'jewelry',
-        slug: existingDetails.slug || prodDoc?.slug,
-        cadCode: existingDetails.cadCode || prodDoc?.cadCode
+        formattedPrice: '$' + priceVal.toFixed(2),
+        total: priceVal * (sub.quantity || 1),
+        formattedTotal: '$' + (priceVal * (sub.quantity || 1)).toFixed(2),
+        images,
+        type: sub.type || 'jewelry',
+        slug: existingDetails.slug,
+        cadCode: existingDetails.cadCode,
+        diamondDetails: existingDetails.diamondDetails || {}
       };
-    }));
+    });
 
     // Determine current step and next expected step
     const progressSteps = formatProgress(order.progress);
@@ -204,11 +188,11 @@ router.get("/status/:orderId", async (req, res) => {
           email: order.customer?.email
         },
 
-        // Products information
-        products: formattedProducts,
-        hasProducts: formattedProducts.length > 0,
-        productCount: formattedProducts.length,
-        hasMultipleProducts: formattedProducts.length > 1,
+        // Items information
+        items: formattedProducts,
+        hasItems: formattedProducts.length > 0,
+        itemCount: formattedProducts.length,
+        hasMultipleItems: formattedProducts.length > 1,
 
         // Progress tracking
         progress: progressSteps,

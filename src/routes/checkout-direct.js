@@ -49,9 +49,9 @@ function computeOrderAmountInCents(order) {
   // Prefer order.total if present, otherwise sum product totals
   const total = typeof order.total === 'number' && order.total > 0
     ? order.total
-    : (order.products || []).reduce((sum, p) => {
-      const price = p.priceAtTime || (p.productDetails && p.productDetails.price) || 0;
-      const qty = p.quantity || 1;
+    : (order.subOrders || []).reduce((sum, s) => {
+      const price = s.priceAtTime || (s.productDetails && s.productDetails.price) || 0;
+      const qty = s.quantity || 1;
       return sum + (price * qty);
     }, 0);
   return Math.round(Number(total) * 100);
@@ -363,9 +363,10 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
     }
 
     // Create order first
-    const orderProducts = [];
+    const orderSubOrders = [];
     for (const itemData of itemsWithPrices) {
-      const { product, calculatedPrice, quantity, selectedVariant, productId } = itemData;
+      const { product, quantity, selectedVariant, productId } = itemData;
+      const calculatedPrice = itemData.unitPrice || itemData.priceAtTime || 0;
       if (product) {
         // Extract Details
         const variant = selectedVariant || {};
@@ -423,7 +424,8 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
           };
         }
 
-        orderProducts.push({
+        orderSubOrders.push({
+          subOrderId: generateSubOrderId(),
           productId: productId,
           quantity: quantity,
           type: product.type || 'Premade',
@@ -442,7 +444,6 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             cadCode: product.cadCode,
             slug: product.slug || null,
             selectedVariant: selectedVariant,
-            // New mapped fields
             ringSize: ringSize,
             metalType: metalType,
             metalDetail: resolvedMetal ? {
@@ -450,33 +451,34 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
               name: resolvedMetal.name,
               type: resolvedMetal.type
             } : null,
-            diamondType: diamondType, // Natural/Lab
+            diamondType: diamondType,
             packaging: itemData.packaging || null,
-            packagingType: product.packagingType || '-'
+            packagingType: product.packagingType || '-',
+            // Diamond details from cart item (custom diamond stock_id, prices, specs)
+            diamondDetails: {
+              ...(itemData.diamondDetails || {}),
+              shape: itemData.diamondDetails?.shape || product.shape || '-',
+              diamondType: itemData.diamondDetails?.diamondType || product.diamondType || diamondType || '-',
+              cut: itemData.diamondDetails?.cut || product.cut || '-',
+              clarity: itemData.diamondDetails?.clarity || itemData.diamondDetails?.clar || product.clarity || '-',
+              caratSize: itemData.diamondDetails?.caratSize || itemData.diamondDetails?.carats || product.caratSize || '-',
+              color: itemData.diamondDetails?.color || itemData.diamondDetails?.col || product.color || '-',
+              stock_id: itemData.diamondDetails?.stock_id || undefined,
+              price: itemData.diamondDetails?.price || undefined,
+              markup_price: itemData.diamondDetails?.markup_price || undefined,
+              lab: itemData.diamondDetails?.lab || undefined
+            }
           },
-          engravingDetails: engravingDetails
+          engravingDetails: engravingDetails,
+          status: 'Pending',
+          progress: {}
         });
       }
     }
 
-    // Create subOrders from each product (one sub-order per cart item)
-    const orderSubOrders = orderProducts.map(product => ({
-      subOrderId: generateSubOrderId(),
-      productId: product.productId,
-      quantity: product.quantity,
-      type: product.type || 'Premade',
-      priceAtTime: product.priceAtTime,
-      imageUrl: product.imageUrl,
-      productDetails: product.productDetails,
-      engravingDetails: product.engravingDetails || { hasEngraving: false },
-      status: 'Pending',
-      progress: {}
-    }));
-
     const order = new Order({
       orderId: generateOrderId(),
       customer: userId || cart.userId || null,
-      products: orderProducts,
       subOrders: orderSubOrders,
       total: finalTotal,
       subtotal: subtotal,
