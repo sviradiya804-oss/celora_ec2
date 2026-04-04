@@ -670,7 +670,7 @@ router.get('/:orderId/suborders', async (req, res) => {
 //   • If ALL sub-orders are Delivered → main order → Delivered
 //   • Otherwise main order stays as-is (managed separately via /:orderId/status)
 //   • Sends email with MAIN ORDER ID prominent in all communications
-router.put('/:orderId/suborder/:subOrderId/status', upload.single('statusImage'), async (req, res) => {
+const subOrderStatusHandler = async (req, res) => {
   try {
     const { orderId, subOrderId } = req.params;
     const {
@@ -852,7 +852,10 @@ router.put('/:orderId/suborder/:subOrderId/status', upload.single('statusImage')
     console.error('Error updating sub-order status:', error);
     res.status(500).json({ error: 'Failed to update sub-order status', details: error.message });
   }
-});
+};
+
+router.put('/:orderId/suborder/:subOrderId/status', upload.single('statusImage'), subOrderStatusHandler);
+router.patch('/:orderId/suborder/:subOrderId/status', upload.single('statusImage'), subOrderStatusHandler);
 
 /**
  * Helper function to get default status message

@@ -1333,21 +1333,6 @@ router.post("/checkout", async (req, res) => {
     }
     console.log(userId, sessionId, stripeCurrency);
 
-    // Parse shipping details if provided
-    let parsedShippingDetails = null;
-    if (shippingDetails) {
-      parsedShippingDetails = {
-        estimatedDeliveryDays: shippingDetails.estimatedDeliveryDays || 5,
-        deliveryDateRange: {
-          start: shippingDetails.deliveryDateStart ? new Date(shippingDetails.deliveryDateStart) : null,
-          end: shippingDetails.deliveryDateEnd ? new Date(shippingDetails.deliveryDateEnd) : null
-        },
-        shippingMethod: shippingDetails.shippingMethod || 'Standard',
-        shippingCost: shippingDetails.shippingCost || 0
-      };
-      console.log("Parsed shipping details:", parsedShippingDetails);
-    }
-
     // Find cart and populate customer data
     const cart = await Cart.findOne({
       sessionId,
@@ -1356,6 +1341,33 @@ router.post("/checkout", async (req, res) => {
     });
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
+    }
+
+    // ✅ DYNAMIC: Calculate max estimatedDeliveryDays from products (not static)
+    let maxDeliveryDays = 5; // safe default
+    for (const item of cart.items) {
+      const product = await Jewelry.findById(item.productId);
+      if (product && product.estimatedDeliveryDays) {
+        if (product.estimatedDeliveryDays > maxDeliveryDays) {
+          maxDeliveryDays = product.estimatedDeliveryDays;
+        }
+      }
+    }
+    console.log(`[CHECKOUT] Calculated maxDeliveryDays from products: ${maxDeliveryDays} days`);
+
+    // Parse shipping details if provided (using dynamic maxDeliveryDays)
+    let parsedShippingDetails = null;
+    if (shippingDetails) {
+      parsedShippingDetails = {
+        estimatedDeliveryDays: shippingDetails.estimatedDeliveryDays || maxDeliveryDays,
+        deliveryDateRange: {
+          start: shippingDetails.deliveryDateStart ? new Date(shippingDetails.deliveryDateStart) : null,
+          end: shippingDetails.deliveryDateEnd ? new Date(shippingDetails.deliveryDateEnd) : null
+        },
+        shippingMethod: shippingDetails.shippingMethod || 'Standard',
+        shippingCost: shippingDetails.shippingCost || 0
+      };
+      console.log("Parsed shipping details:", parsedShippingDetails);
     }
 
     // If a pending checkout session already exists, return it (idempotent behavior)
@@ -1930,7 +1942,7 @@ router.post("/checkout", async (req, res) => {
     const { v1: uuidv1 } = require('uuid');
 
     // Track max estimatedDeliveryDays across all items to compute expectedDeliveryDate
-    let maxDeliveryDays = 5; // safe default
+    maxDeliveryDays = 5; // reset before full product loop
 
     for (let item of cart.items) {
       const product = await Jewelry.findById(item.productId);
@@ -3792,7 +3804,7 @@ router.post("/checkout-with-payment", async (req, res) => {
       coupon: cart.coupon || null,
       expectedDeliveryDate,
       shippingDetails: shippingDetails || {
-        estimatedDeliveryDays: 5,
+        estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
         shippingCost: 0
       },
