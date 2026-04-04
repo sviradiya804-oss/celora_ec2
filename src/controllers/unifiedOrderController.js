@@ -10,7 +10,7 @@ const { sendUnifiedOrderEmail } = require('../utils/unifiedEmailService');
 const updateOrderStatusWithEmail = async (orderId, newStatus, customerEmail, options = {}) => {
     try {
         // Find the order and populate customer data
-        const order = await Order.findById(orderId).populate('customer').populate('products.productId');
+        const order = await Order.findById(orderId).populate('customer');
         
         if (!order) {
             throw new Error('Order not found');
@@ -39,10 +39,10 @@ const updateOrderStatusWithEmail = async (orderId, newStatus, customerEmail, opt
             oldStatus,
             statusMessage: options.statusMessage,
             total: order.total,
-            products: order.products.map(item => ({
-                name: item.productId.name,
+            products: (order.subOrders || []).map(item => ({
+                name: item.productDetails?.title || item.productDetails?.name,
                 quantity: item.quantity,
-                price: item.price
+                price: item.priceAtTime || item.productDetails?.price || 0
             })),
             subtotal: order.subtotal,
             shipping: order.shipping || 0,

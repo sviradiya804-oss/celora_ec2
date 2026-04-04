@@ -295,7 +295,7 @@ router.get('/', protect, async (req, res) => {
         paymentStatus: order.paymentStatus,
         total: order.total,
         formattedTotal: formatCurrency(order.total, order.currency),
-        productCount: order.products?.length || 0,
+        itemCount: order.subOrders?.length || 0,
         createdOn: order.createdOn,
         updatedOn: order.updatedOn,
         orderDate: new Date(order.createdOn).toLocaleDateString(),
@@ -303,8 +303,8 @@ router.get('/', protect, async (req, res) => {
         progressPercentage: (progressSteps.length / 5) * 100,
         isDelivered: !!order.progress?.delivered?.date,
         canTrack: !!order.progress?.outForDelivery?.trackingId,
-        // Include first product image as order thumbnail
-        thumbnail: order.products?.[0]?.imageUrl || order.products?.[0]?.productDetails?.images?.[0] || null,
+        // Include first sub-order image as order thumbnail
+        thumbnail: order.subOrders?.[0]?.imageUrl || order.subOrders?.[0]?.productDetails?.images?.[0] || null,
         // Sub-orders summary for list view
         subOrders: (order.subOrders || []).map(sub => ({
           subOrderId: sub.subOrderId,
@@ -365,7 +365,6 @@ router.get('/:orderId', protect, async (req, res) => {
 
     // Find order and verify ownership
     const order = await Order.findOne(query)
-      .populate('products.productId')
       .select('-__v -updatedBy')
       .lean();
 
@@ -375,11 +374,6 @@ router.get('/:orderId', protect, async (req, res) => {
         error: 'Order not found'
       });
     }
-
-    // Enrich product data
-    const enrichedProducts = await Promise.all(
-      (order.products || []).map((product, index) => enrichProductData(product, index, order.currency || 'USD'))
-    );
 
     // Format progress
     const progressSteps = formatProgress(order.progress);
@@ -441,10 +435,9 @@ router.get('/:orderId', protect, async (req, res) => {
         day: 'numeric'
       }),
 
-      // Products
-      products: enrichedProducts,
-      productCount: enrichedProducts.length,
-      hasMultipleProducts: enrichedProducts.length > 1,
+      // Items (from subOrders)
+      itemCount: (order.subOrders || []).length,
+      hasMultipleItems: (order.subOrders || []).length > 1,
 
       // Pricing
       subtotal: subtotal,
@@ -552,17 +545,8 @@ router.get('/:orderId', protect, async (req, res) => {
       }),
       hasSubOrders: Array.isArray(order.subOrders) && order.subOrders.length > 0,
 
-      // Pricing breakdown by product
+      // Pricing breakdown by sub-order
       pricingBreakdown: {
-        products: enrichedProducts.map((p, idx) => ({
-          productId: p.id || p.productId,
-          title: p.title || `Product ${idx + 1}`,
-          slug: p.slug || null,
-          quantity: p.quantity || 1,
-          unitPrice: p.price || 0,
-          totalPrice: (p.price || 0) * (p.quantity || 1),
-          currency: order.currency || 'USD'
-        })),
         subOrders: (order.subOrders || []).map((sub, idx) => {
           const unitPrice = sub.priceAtTime || sub.productDetails?.price || sub.price || 0;
           const quantity = sub.quantity || 1;

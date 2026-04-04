@@ -148,13 +148,24 @@ router.post('/', async (req, res) => {
       return res.status(402).json({ success: false, error: 'Charge failed', charge });
     }
 
-    // Build products array and sub-orders
-    const orderProducts = [];
+    // Build sub-orders
     const orderSubOrders = [];
     let maxDeliveryDays = 5;
     
+    console.log('\n[CHECKOUT DEBUG] Cart items:', cart.items.length);
+    
     for (const item of cart.items) {
+      console.log('\n[CHECKOUT] Processing item:', item.productId);
+      console.log('  item.priceAtTime:', item.priceAtTime);
+      console.log('  item.diamondDetails:', item.diamondDetails ? Object.keys(item.diamondDetails) : 'UNDEFINED');
+      
       const prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
+      console.log('  prod found:', !!prod);
+      if (prod) {
+        console.log('  prod.price:', prod.price);
+        console.log('  prod.name/title:', prod.title || prod.name);
+      }
+      
       // Fully dynamic: uses whatever value is in the database for this product
       const productDeliveryDays = prod?.estimatedDeliveryDays || 5;
       if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
@@ -179,34 +190,51 @@ router.post('/', async (req, res) => {
         material: prod.material,
         metalType: prod.metalType || prod.metal || '-',
         slug: prod.slug || null,
-        // Diamond/Stone Details
+        // Diamond/Stone Details - Merge custom diamond from cart with product fallback
         diamondDetails: {
-          shape: prod.shape || item.selectedVariant?.shape || '-',
-          diamondType: prod.diamondType || item.selectedVariant?.diamondType || '-',
-          cut: prod.cut || item.selectedVariant?.cut || '-',
-          clarity: prod.clarity || item.selectedVariant?.clarity || '-',
-          caratSize: prod.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
-          color: prod.color || item.selectedVariant?.color || '-',
-          priceWithMargin: item.selectedVariant?.priceWithMargin || prod.price || '-'
+          // First use custom diamond from cart (has stock_id, custom prices)
+          ...(item.diamondDetails || {}),
+          // Then fallback to product details if not in custom diamond
+          shape: item.diamondDetails?.shape || prod.shape || item.selectedVariant?.shape || '-',
+          diamondType: item.diamondDetails?.diamondType || prod.diamondType || item.selectedVariant?.diamondType || '-',
+          cut: item.diamondDetails?.cut || prod.cut || item.selectedVariant?.cut || '-',
+          clarity: item.diamondDetails?.clarity || item.diamondDetails?.clar || prod.clarity || item.selectedVariant?.clarity || '-',
+          caratSize: item.diamondDetails?.caratSize || item.diamondDetails?.carats || prod.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+          color: item.diamondDetails?.color || item.diamondDetails?.col || prod.color || item.selectedVariant?.color || '-',
+          // Price from custom diamond takes precedence (markup_price for customer-facing price)
+          priceWithMargin: item.diamondDetails?.markup_price || item.diamondDetails?.priceWithMargin || item.selectedVariant?.priceWithMargin || prod.price || '-',
+          // Stock ID is critical for custom diamonds
+          stock_id: item.diamondDetails?.stock_id || undefined
         },
         // Additional Details
         ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
         estimatedDeliveryDays: productDeliveryDays,
         packaging: item.packaging || null,  // Store packaging ObjectId reference
         packagingType: prod.packagingType || '-'
-      } : (item.productDetails || {});
+      } : {
+        // CRITICAL FIX: When prod not found (e.g., jewelry deleted), 
+        // ensure we preserve pricing data from cartitem + diamondDetails from custom diamond
+        ...(item.productDetails || {}),
+        // Override with cart values if they exist
+        price: item.priceAtTime || (item.productDetails?.price) || 0,
+        // Merge diamondDetails from cart item (has custom prices & stock_id)
+        diamondDetails: {
+          ...(item.productDetails?.diamondDetails || {}),
+          ...(item.diamondDetails || {})
+        }
+      };
       
       const priceAtTime = item.priceAtTime || productDetails.price || 0;
       const imageUrl = productDetails.imageUrl || null;
       
-      orderProducts.push({
-        productId: item.productId,
-        productDetails,
-        imageUrl,
-        priceAtTime,
-        quantity: item.quantity || 1,
-        engravingOptions: item.engravingOptions || null
-      });
+      console.log('  Final priceAtTime:', priceAtTime);
+      console.log('  Final diamondDetails keys:', productDetails.diamondDetails ? Object.keys(productDetails.diamondDetails) : 'UNDEFINED');
+      if (!prod) {
+        console.log('  ⚠️ JEWELRY NOT FOUND - using fallback:');
+        console.log('    item.priceAtTime:', item.priceAtTime);
+        console.log('    item.productDetails exists:', !!item.productDetails);
+        console.log('    item.diamondDetails exists:', !!item.diamondDetails);
+      }
       
       orderSubOrders.push({
         subOrderId: generateSubOrderId(),
@@ -231,7 +259,6 @@ router.post('/', async (req, res) => {
     const newOrder = new Order({
       orderId: generateOrderId(),
       customer: cart.userId || null,
-      products: orderProducts,
       subOrders: orderSubOrders,
       subtotal: summary.subtotal,
       discount: summary.totalDiscount,

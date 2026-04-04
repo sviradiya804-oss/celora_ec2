@@ -42,7 +42,7 @@ async function generateInvoiceToAzure(order) {
       transactionId: order.paymentDetails?.stripeSessionId || order.paymentDetails?.transactionId || '',
       
       // Products with enhanced data
-      products: (order.products || []).map((product, index) => ({
+      products: (order.subOrders || []).map((product, index) => ({
         title: product.productDetails?.title || product.productDetails?.name || `Product ${index + 1}`,
         description: product.productDetails?.description || '',
         category: product.productDetails?.category || '',
@@ -146,7 +146,7 @@ async function generateInvoiceFromHTML(order, filepath) {
       transactionId: order.paymentDetails?.stripeSessionId || null,
       
       // Products information
-      products: (order.products || []).map((product, index) => ({
+      products: (order.subOrders || []).map((product, index) => ({
         title: product.productDetails?.title || product.productDetails?.name || `Product ${index + 1}`,
         description: product.productDetails?.description || '',
         category: product.productDetails?.category || '',

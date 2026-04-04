@@ -6,6 +6,7 @@ const Schema = require('../models/schema.js');
 const Stripe = require("stripe");
 const jwt = require('jsonwebtoken');
 const { calculateCartSummary, calculateProductPrice } = require('../utils/cartHelper');
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator');
 require("dotenv").config();
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
@@ -336,6 +337,17 @@ router.post("/add", async (req, res) => {
       || calculateProductPrice(product, selectedOptions)
       || getJewelryPrice(product, draftItem)
       || 0;
+
+    // For Custom-type jewelry (e.g. engagement rings with user-selected diamonds),
+    // automatically add the diamond's customer-facing markup price to the setting price.
+    // Premade jewelry already has the diamond baked into its price — don't double-count.
+    if (product.type === 'Custom' && diamondDetails?.markup_price > 0) {
+      // If no explicit price was provided by the frontend, add diamond price to setting price
+      // If frontend already sent a combined price, trust it (don't double-add)
+      if (!price) {
+        calculatedPrice += Number(diamondDetails.markup_price);
+      }
+    }
 
     console.log("Product pricing info:", {
       productId: product._id,
@@ -824,7 +836,9 @@ router.get("/:userId", async (req, res) => {
     const validItems = [];
     for (const item of cart.items) {
       if (item.productId) {
-        const price = getJewelryPrice(item.productId, item) || item.priceAtTime || item.productId.price || 0;
+        // Use stored priceAtTime first (it already includes custom diamond markup set at add-to-cart time)
+        // Only fall back to getJewelryPrice if no price was stored
+        const price = item.priceAtTime || getJewelryPrice(item.productId, item) || item.productId.price || 0;
         const itemTotal = price * item.quantity;
 
         // Normalize category if it's stringified JSON
@@ -949,7 +963,11 @@ router.post("/apply-coupon", async (req, res) => {
       }
     }
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    // Build cart query: prefer sessionId+userId match, fall back to userId-only
+    const cartQuery = userId
+      ? (sessionId ? { sessionId, userId, isCheckedOut: false } : { userId, isCheckedOut: false })
+      : { sessionId, isCheckedOut: false };
+    const cart = await Cart.findOne(cartQuery);
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
     }
@@ -996,18 +1014,22 @@ router.post("/apply-coupon", async (req, res) => {
         const productCatValue = (product.category && typeof product.category === 'object' && product.category.value)
           ? product.category.value
           : (typeof product.category === 'string' ? product.category : '');
-        const isEligibleCategory = coupon.selectedCategory.some(cat =>
-          cat.categoryName &&
-          productCatValue.toLowerCase().trim() === cat.categoryName.toLowerCase().trim()
-        );
+        
+        const isEligibleCategory = coupon.selectedCategory.some(cat => {
+          // selectedCategory items may be plain strings ("Pendant") or objects ({ categoryName: "Pendant" })
+          const catName = typeof cat === 'string' ? cat : (cat.categoryName || cat.value || '');
+          return catName && productCatValue.toLowerCase().trim() === catName.toLowerCase().trim();
+        });
         if (isEligibleCategory) {
           isEligible = true;
         }
       } else if (coupon.productWise && coupon.selectedProducts && coupon.selectedProducts.length > 0) {
         // Product-specific coupon
-        const isEligibleProduct = coupon.selectedProducts.some(prod =>
-          prod.productObjectId && prod.productObjectId.toString() === product._id.toString()
-        );
+        // selectedProducts may be ObjectId strings or objects ({ productObjectId: '...' })
+        const isEligibleProduct = coupon.selectedProducts.some(prod => {
+          const prodId = typeof prod === 'string' ? prod : (prod.productObjectId || prod._id || prod.id || '');
+          return prodId && prodId.toString() === product._id.toString();
+        });
         if (isEligibleProduct) {
           isEligible = true;
         }
@@ -1574,7 +1596,10 @@ router.post("/checkout", async (req, res) => {
             console.log(`Flat calculation: min(${coupon.discountValue}, ${subtotalAmount}) = $${discountAmount}`);
           }
 
-          totalAmount = subtotalAmount - discountAmount;
+          // Round discount and total to 2 decimal places to avoid floating-point artifacts
+          discountAmount = Math.round(discountAmount * 100) / 100;
+          totalAmount = Math.round((subtotalAmount - discountAmount) * 100) / 100;
+          
           console.log(`Final total: ${subtotalAmount} - ${discountAmount} = $${totalAmount}`);
           console.log(`=== END DISCOUNT CALCULATION ===\n`);
 
@@ -1959,7 +1984,7 @@ router.post("/checkout", async (req, res) => {
 
         // Sub-order: one per cart item, each with its own status & progress
         orderSubOrders.push({
-          subOrderId: uuidv1(),
+          subOrderId: generateSubOrderId(),
           productId: item.productId,
           quantity: item.quantity,
           type: product.type || 'Premade',
@@ -1981,7 +2006,7 @@ router.post("/checkout", async (req, res) => {
     const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
 
     const order = new Order({
-      orderId: uuidv1(),
+      orderId: generateOrderId(),
       customer: userId,
       products: orderProducts,
       subOrders: orderSubOrders,
@@ -2506,7 +2531,7 @@ router.post("/checkout-with-payment", async (req, res) => {
       if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
       
       orderSubOrders.push({
-        subOrderId: require('uuid').v1(),
+        subOrderId: generateSubOrderId(),
         productId: item.productId,
         quantity: item.quantity,
         type: product?.type || 'Premade',
@@ -2527,7 +2552,7 @@ router.post("/checkout-with-payment", async (req, res) => {
     // === ORDER CREATION ===
 
     const order = new Order({
-      orderId: require('uuid').v1(),
+      orderId: generateOrderId(),
       customer: userId,
       products: orderProducts,
       subOrders: orderSubOrders,
@@ -3526,7 +3551,10 @@ router.post("/checkout-with-payment", async (req, res) => {
             discountAmount = Math.min(coupon.discountValue, subtotalAmount);
           }
 
-          totalAmount = subtotalAmount - discountAmount;
+          // Round discount and total to 2 decimal places to avoid floating-point artifacts
+          discountAmount = Math.round(discountAmount * 100) / 100;
+          totalAmount = Math.round((subtotalAmount - discountAmount) * 100) / 100;
+          
           cart.coupon.discountAmount = discountAmount;
         }
       }
@@ -3732,7 +3760,7 @@ router.post("/checkout-with-payment", async (req, res) => {
       if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
       
       orderSubOrders.push({
-        subOrderId: require('uuid').v1(),
+        subOrderId: generateSubOrderId(),
         productId: item.productId,
         quantity: item.quantity,
         type: product?.type || 'Premade',
@@ -3753,7 +3781,7 @@ router.post("/checkout-with-payment", async (req, res) => {
     // === CREATE ORDER ===
 
     const order = new Order({
-      orderId: require('uuid').v1(),
+      orderId: generateOrderId(),
       referenceId: require('uuid').v1(),
       customer: userId,
       products: updatedItems,
