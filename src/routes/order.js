@@ -706,12 +706,14 @@ const subOrderStatusHandler = async (req, res) => {
     if (!subOrder) return res.status(404).json({ error: 'Sub-order not found' });
 
     // Upload image to Azure if provided (multipart/form-data file upload)
+    // Accepts any field name (statusImage, progress[confirmed][confirmedImages], etc.)
+    const uploadedFile = req.file || (req.files && req.files[0]);
     let azureImageUrl = null;
     let images = [];
-    if (req.file) {
+    if (uploadedFile) {
       try {
         console.log("✅ Uploading sub-order status image to Azure...");
-        azureImageUrl = await uploadToAzureBlob(req.file.buffer, req.file.originalname, 'order-status-images');
+        azureImageUrl = await uploadToAzureBlob(uploadedFile.buffer, uploadedFile.originalname, 'order-status-images');
         images = [azureImageUrl];
         console.log("✅ Sub-order status image uploaded to Azure:", azureImageUrl);
       } catch (uploadError) {
@@ -856,8 +858,8 @@ const subOrderStatusHandler = async (req, res) => {
   }
 };
 
-router.put('/:orderId/suborder/:subOrderId/status', upload.single('statusImage'), subOrderStatusHandler);
-router.patch('/:orderId/suborder/:subOrderId/status', upload.single('statusImage'), subOrderStatusHandler);
+router.put('/:orderId/suborder/:subOrderId/status', upload.any(), subOrderStatusHandler);
+router.patch('/:orderId/suborder/:subOrderId/status', upload.any(), subOrderStatusHandler);
 
 /**
  * Helper function to get default status message
