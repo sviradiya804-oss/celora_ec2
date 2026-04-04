@@ -674,11 +674,13 @@ const subOrderStatusHandler = async (req, res) => {
   try {
     const { orderId, subOrderId } = req.params;
     const {
-      newStatus,
+      newStatus: _newStatus,
+      status: _status,
       trackingId,
       trackingLink,
       statusMessage
     } = req.body;
+    const newStatus = _newStatus || _status;
 
     // DEBUG LOGGING
     console.log(`[DEBUG] PUT /orders/${orderId}/suborder/${subOrderId}/status`);
