@@ -114,19 +114,56 @@ const deleteFromAzureBlob = async (blobUrl) => {
     const response = await blockBlobClient.deleteIfExists();
 
     if (response.succeeded) {
-      console.log(`✅ Successfully deleted blob: ${blobUrl}`);
+      console.log(`Successfully deleted blob: ${blobUrl}`);
     } else {
       console.warn(
-        `⚠️ Blob not found or could not be deleted: ${blobUrl}. Status: ${response.errorCode || 'Unknown'}`
+        `Blob not found or could not be deleted: ${blobUrl}. Status: ${response.errorCode || 'Unknown'}`
       );
     }
   } catch (error) {
-    console.error(`❌ Error deleting blob ${blobUrl}:`, error.message);
+    console.error(`Error deleting blob ${blobUrl}:`, error.message);
     // Optional: rethrow or handle silently depending on your needs
+  }
+};
+
+/**
+ * Uploads a local file to Azure Blob Storage (useful for backups)
+ * @param {string} filePath - The path to the local file.
+ * @param {string} containerName - The name of the blob container.
+ * @returns {Promise<string>} - The URL of the uploaded blob.
+ */
+const uploadFileToAzureBlob = async (filePath, containerName = 'backups') => {
+  try {
+    // Get a reference to a container
+    const containerClient = blobServiceClient.getContainerClient(containerName.toLowerCase());
+
+    // Create the container if it does not exist
+    await containerClient.createIfNotExists({ access: 'blob' });
+
+    // File info
+    const originalName = path.basename(filePath);
+    const sanitizedFileName = sanitizeFileName(originalName);
+    
+    // Create a unique blob name with timestamp
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const blobName = `${timestamp}-${sanitizedFileName}`; 
+    
+    // Get a block blob client
+    const blockBlobClient = containerClient.getBlockBlobClient(blobName);
+
+    // Upload file
+    await blockBlobClient.uploadFile(filePath);
+
+    // Return the URL of the uploaded blob
+    return blockBlobClient.url;
+  } catch (err) {
+    console.error('Error uploading file to Azure Blob Storage:', err.message);
+    throw new ApiError(500, 'Failed to upload backup to cloud storage.');
   }
 };
 
 module.exports = {
   uploadToAzureBlob,
-  deleteFromAzureBlob
+  deleteFromAzureBlob,
+  uploadFileToAzureBlob
 };

@@ -294,7 +294,7 @@ router.get("/quick-status/:orderId", async (req, res) => {
     const { orderId } = req.params;
 
     const order = await Order.findOne({ orderId })
-      .select('orderId status paymentStatus progress updatedOn total')
+      .select('orderId status paymentStatus progress updatedOn total expectedDeliveryDate')
       .lean();
 
     if (!order) {
@@ -323,9 +323,10 @@ router.get("/quick-status/:orderId", async (req, res) => {
       lastUpdated: order.updatedOn,
       formattedTotal: '$' + order.total.toFixed(2),
       isDelivered: !!order.progress?.delivered?.date,
-      estimatedDelivery: order.progress?.outForDelivery ?
-        new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString() : // 3 days from now
-        new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toLocaleDateString()   // 7 days from now
+      // Use the date stored at checkout (computed from product estimatedDeliveryDays)
+      estimatedDelivery: order.expectedDeliveryDate
+        ? new Date(order.expectedDeliveryDate).toLocaleDateString()
+        : new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toLocaleDateString() // fallback +5 days for old orders
     });
 
   } catch (error) {
