@@ -57,8 +57,14 @@ const schemas = {
 
   // --- Order Pages ---
   order: {
-    orderId: { type: String },
-    referenceId: { type: String },
+    orderId: {
+      type: String,
+      required: true,
+      unique: true,
+      maxlength: 12,
+      minlength: 12,
+      match: /^[A-Z0-9]{12}$/ // 8 random chars + 4 timestamp digits
+    },
     date: { type: Date, default: Date.now },
     customer: {
       type: mongoose.Schema.Types.ObjectId,
@@ -70,80 +76,17 @@ const schemas = {
       ref: 'User',
       required: true
     },
-    products: [
-      {
-        productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
-        quantity: { type: Number, required: true },
-        type: {
-          type: String,
-          enum: ['Premade', 'Custom'],
-          default: 'Premade'
-        }, // Type of jewelry
-        priceAtTime: { type: Number }, // Store the price at the time of order
-        imageUrl: { type: String }, // Store the first image URL
-        productDetails: {
-          title: { type: String },
-          name: { type: String },
-          description: { type: String },
-          category: { type: String },
-          material: { type: String },
-          metalType: { type: String },
-          ringSize: { type: String },
-          diamondType: { type: String },
-          packaging: { type: mongoose.Schema.Types.ObjectId, ref: 'packaging' },
-          price: { type: Number },
-          cadCode: { type: String },
-          slug: { type: String },           // SEO slug for product URL
-          images: { type: [String] },
-          selectedVariant: { type: mongoose.Schema.Types.Mixed }
-        },
-        // Engraving Details for this product
-        engravingDetails: {
-          hasEngraving: { type: Boolean, default: false },
-          engravingText: { type: String }, // The actual text to be engraved
-          font: { type: String }, // Font style
-          engravingType: {
-            type: String,
-            enum: ['Text', 'Symbol', 'Date', 'Initials', 'Custom Design']
-          },
-          engravingLocation: {
-            type: String,
-            enum: ['Inside Band', 'Outside Band', 'Back', 'Front', 'Side', 'Custom Location']
-          },
-
-          customDesignFile: { type: String }, // URL to custom design file if applicable
-          specialInstructions: { type: String }, // Customer's special instructions
-          engravingCost: { type: Number, default: 0 }, // Cost for this specific engraving
-          estimatedDeliveryDays: { type: Number }, // Additional days for engraving
-          engravingStatus: {
-            type: String,
-            enum: ['Pending', 'In Progress', 'Completed', 'Approved', 'Cancelled'],
-            default: 'Pending'
-          },
-          engravingProgress: {
-            approved: {
-              date: { type: Date },
-              approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-              notes: { type: String }
-            },
-            started: {
-              date: { type: Date },
-              startedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
-            },
-            completed: {
-              date: { type: Date },
-              completedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-              completedImages: [{ type: String }] // Images of completed engraving
-            }
-          }
-        }
-      }
-    ],
-
     // Sub-orders: one per cart item — each tracks its own status & progress independently
     subOrders: [
       {
-        subOrderId: { type: String }, // UUID v1
+        subOrderId: {
+          type: String,
+          required: true,
+          unique: true,
+          maxlength: 12,
+          minlength: 12,
+          match: /^[A-Z0-9]{12}$/ // 8 random chars + 4 timestamp digits
+        },
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory' },
         quantity: { type: Number, required: true },
         type: {
@@ -167,7 +110,26 @@ const schemas = {
           cadCode: { type: String },
           slug: { type: String },           // SEO slug for product URL
           images: { type: [String] },
-          selectedVariant: { type: mongoose.Schema.Types.Mixed }
+          selectedVariant: { type: mongoose.Schema.Types.Mixed },
+          // Diamond/Stone Details
+          diamondDetails: {
+            stock_id: { type: String },      // Custom diamond stock ID
+            shape: { type: String },
+            diamondType: { type: String },
+            carats: { type: Number },        // Carat weight
+            caratSize: { type: String },     // Carat size range
+            cut: { type: String },
+            clarity: { type: String },
+            clar: { type: String },          // Clarity abbreviation from inventory
+            color: { type: String },
+            col: { type: String },           // Color abbreviation from inventory
+            lab: { type: String },           // Lab certification (IGI, GIA) or true/false
+            price: { type: Number },         // Base price
+            priceWithMargin: { type: Number }, // Markup price
+            markup_price: { type: Number }   // Customer-facing price
+          },
+          estimatedDeliveryDays: { type: Number },
+          packagingType: { type: String }
         },
         engravingDetails: {
           hasEngraving: { type: Boolean, default: false },
@@ -230,6 +192,7 @@ const schemas = {
     }, // e.g., 'Credit Card', 'PayPal', etc.
     orderedOn: { type: Date, default: Date.now },
     expectedDeliveryDate: { type: Date }, // Computed at checkout: now + max(estimatedDeliveryDays across items)
+    estimatedDeliveryDays: { type: Number }, // Easy access for frontend - number of days until delivery
     status: {
       type: String,
       enum: ['Pending', 'Confirmed', 'Manufacturing', 'Quality Assurance', 'Out For Delivery', 'Delivered', 'Cancelled'],
@@ -2497,13 +2460,17 @@ const schemas = {
         quantity: { type: Number, default: 1 },
         // Diamond selected for this jewelry item (from jewelry's addedDiamonds / pricing config)
         diamondDetails: {
+          stock_id: { type: String },        // Custom diamond stock ID
           shape: { type: String },
+          carats: { type: Number },          // Allow both "carat" and "carats"
           carat: { type: Number },
+          col: { type: String },             // Color from inventory
+          clar: { type: String },            // Clarity from inventory
           cut: { type: String },
           clarity: { type: String },
           color: { type: String },
-          lab: { type: Boolean },            // true = Lab, false = Natural
-          diamondType: { type: String, enum: ['Natural', 'Lab'] },
+          lab: { type: String },             // Can be boolean string ("true"/"false"), certification lab ("IGI", "GIA"), or Boolean
+          diamondType: { type: String },     // "Natural", "Lab", etc.
           price: { type: Number },           // base diamond cost
           markup_price: { type: Number }     // customer-facing price after markup
         },

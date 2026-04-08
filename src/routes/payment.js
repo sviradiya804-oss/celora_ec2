@@ -74,7 +74,7 @@ const checkPaymentAdminPermission = async (req, res, next) => {
               trackingLink,
               progress: order.progress || {},
               invoiceUrl: order.invoicePath || null,
-              productCount: order.products?.length || 0
+              itemCount: order.subOrders?.length || 0
             }
           });
         } catch (error) {
@@ -532,21 +532,21 @@ async function handleCheckoutSessionCompleted(session) {
     // Get customer details for email
     const customer = await User.findById(order.customer);
     if (customer && customer.email) {
-      // Prepare products data for email template with proper formatting
-      const emailProducts = order.products.map((product, index) => ({
-        productId: product.productId,
-        productTitle: product.productDetails?.title || product.productDetails?.name || `Jewelry Product ${index + 1}`,
-        productDescription: product.productDetails?.description || '',
-        productCategory: product.productDetails?.category || '',
-        productMaterial: product.productDetails?.material || '',
-        productVariant: product.productDetails?.variant || '',
-        productQuantity: product.quantity || 1,
-        multipleQuantity: (product.quantity || 1) > 1,
-        formattedPrice: '$' + (product.priceAtTime || 0).toFixed(2),
-        formattedItemTotal: '$' + ((product.priceAtTime || 0) * (product.quantity || 1)).toFixed(2),
-        price: product.priceAtTime || 0,
-        quantity: product.quantity || 1,
-        images: product.imageUrl ? [product.imageUrl] : (product.productDetails?.images || [])
+      // Prepare items data for email template from subOrders
+      const emailProducts = (order.subOrders || []).map((sub, index) => ({
+        productId: sub.productId,
+        productTitle: sub.productDetails?.title || sub.productDetails?.name || `Jewelry Item ${index + 1}`,
+        productDescription: sub.productDetails?.description || '',
+        productCategory: sub.productDetails?.category || '',
+        productMaterial: sub.productDetails?.material || '',
+        productVariant: sub.productDetails?.selectedVariant || '',
+        productQuantity: sub.quantity || 1,
+        multipleQuantity: (sub.quantity || 1) > 1,
+        formattedPrice: '$' + (sub.priceAtTime || sub.productDetails?.price || 0).toFixed(2),
+        formattedItemTotal: '$' + ((sub.priceAtTime || sub.productDetails?.price || 0) * (sub.quantity || 1)).toFixed(2),
+        price: sub.priceAtTime || sub.productDetails?.price || 0,
+        quantity: sub.quantity || 1,
+        images: sub.imageUrl ? [sub.imageUrl] : (sub.productDetails?.images || [])
       }));
 
       console.log("Sending email with products:", emailProducts.length);
@@ -1293,11 +1293,42 @@ router.get("/order/:orderId", async (req, res) => {
     const { orderId } = req.params;
 
     const order = await Order.findOne({ orderId })
-      .populate('customer', 'firstName lastName email');
+      .populate('customer', 'firstName lastName email')
+      .lean();
 
     if (!order) {
       return res.status(404).json({ error: "Order not found" });
     }
+
+    // Build pricingBreakdown from subOrders
+    const orderTotal = order.total || 0;
+    const totalSubOrderItems = (order.subOrders || []).reduce((sum, s) => sum + (s.quantity || 1), 0);
+
+    const subOrderBreakdown = (order.subOrders || []).map((s, idx) => {
+      let unitPrice = s.priceAtTime || s.productDetails?.price || s.price || 0;
+
+      if (unitPrice === 0 && orderTotal > 0 && totalSubOrderItems > 0) {
+        unitPrice = orderTotal / totalSubOrderItems;
+      }
+
+      const quantity = s.quantity || 1;
+      const totalPrice = unitPrice * quantity;
+
+      return {
+        subOrderId: s.subOrderId,
+        productId: s.productId,
+        title: s.productDetails?.title || s.productDetails?.name || `Item ${idx + 1}`,
+        slug: s.productDetails?.slug || null,
+        quantity: quantity,
+        unitPrice: Math.round(unitPrice * 100) / 100,
+        totalPrice: Math.round(totalPrice * 100) / 100,
+        itemAmount: Math.round(totalPrice * 100) / 100,
+        status: s.status,
+        variant: s.productDetails?.selectedVariant || null,
+        metalDetail: s.productDetails?.metalDetail || null,
+        metalType: s.productDetails?.metalType || null
+      };
+    });
 
     // If order has a Stripe session, get the latest payment status
     let stripeSessionData = null;
@@ -1316,12 +1347,20 @@ router.get("/order/:orderId", async (req, res) => {
         status: order.status,
         paymentStatus: order.paymentStatus,
         total: order.total,
+        subtotal: order.subtotal || order.total,
+        discount: order.discount || 0,
         customer: order.customer,
-        products: order.products,
+        subOrders: order.subOrders,
         createdOn: order.createdOn,
         updatedOn: order.updatedOn,
         progress: order.progress,
-        paymentDetails: order.paymentDetails
+        paymentDetails: order.paymentDetails,
+        pricingBreakdown: {
+          subOrders: subOrderBreakdown,
+          subtotal: order.subtotal || order.total,
+          discount: order.discount || 0,
+          total: order.total
+        }
       },
       stripeSession: stripeSessionData ? {
         id: stripeSessionData.id,

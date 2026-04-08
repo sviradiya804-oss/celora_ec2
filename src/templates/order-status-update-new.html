@@ -219,7 +219,7 @@
     <div class="container">
         <!-- Header Section -->
         <div class="header">
-            <div class="logo">💎 Celora Jewelry</div>
+            <div class="logo">Celora Jewelry</div>
             <h1>
                 {{#if isConfirmation}}
                     Order Confirmation
@@ -244,14 +244,14 @@
             {{#if isConfirmation}}
                 <p>We're excited to confirm that we've received your order and it's being processed! Your beautiful jewelry piece is now in our care.</p>
             {{else if isDelivered}}
-                <p>🎉 Congratulations! Your order has been successfully delivered. We hope you absolutely love your new jewelry piece!</p>
+                <p>Congratulations! Your order has been successfully delivered. We hope you absolutely love your new jewelry piece!</p>
             {{else}}
                 <p>We have an important update regarding your order. Your order status has been updated!</p>
             {{/if}}
 
             <!-- Order Summary Section -->
             <div class="order-summary">
-                <h3><span class="status-icon">📋</span>Order Summary</h3>
+                <h3>Order Summary</h3>
                 <div class="detail-row">
                     <span class="detail-label">Order ID:</span>
                     <span class="detail-value">#{{orderId}}</span>
@@ -275,7 +275,7 @@
             <!-- Status Update Section (for non-confirmation emails) -->
             {{#unless isConfirmation}}
             <div class="status-update status-{{statusClass}}">
-                <h3><span class="status-icon">📦</span>Status Update</h3>
+                <h3><span class="status-icon">Update</span>Status Update</h3>
                 {{#if oldStatus}}
                 <p><strong>Previous Status:</strong> {{oldStatus}}</p>
                 {{/if}}
@@ -286,10 +286,31 @@
             </div>
             {{/unless}}
 
+            <!-- Sub-Order Update Section (when a specific item is updated) -->
+            {{#if isSubOrderUpdate}}
+            <div class="order-summary">
+                <h3>Item Status Update</h3>
+                <p><strong>Your Order Items:</strong></p>
+                {{#if subOrderCount}}
+                <p style="font-size: 16px; color: #2c3e50; margin: 15px 0;">
+                    You have <strong>{{subOrderCount}} item(s)</strong> in your order. <strong>1 item</strong> got updated to <strong>{{newStatus}}</strong>.
+                </p>
+                {{/if}}
+                <div class="detail-row" style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #dee2e6;">
+                    <span class="detail-label">Updated Item ID:</span>
+                    <span class="detail-value">{{subOrderId}}</span>
+                </div>
+                <div class="detail-row">
+                    <span class="detail-label">New Status:</span>
+                    <span class="detail-value"><span class="status-badge">{{newStatus}}</span></span>
+                </div>
+            </div>
+            {{/if}}
+
             <!-- Payment Confirmation (for confirmed orders) -->
             {{#if isConfirmation}}
             <div class="status-update status-confirmed">
-                <h3><span class="status-icon">🎉</span>Payment Confirmed & Order Processing</h3>
+                <h3>Payment Confirmed & Order Processing</h3>
                 <p>Your payment has been successfully processed and your order is now confirmed. We'll begin working on your beautiful jewelry piece right away!</p>
             </div>
             {{/if}}
@@ -298,7 +319,7 @@
             {{#if images}}
             {{#if (gt images.length 0)}}
             <div class="images-section">
-                <h3><span class="status-icon">📸</span>
+                <h3>
                     {{#if isConfirmation}}
                         Order Confirmation Photos
                     {{else if isManufacturing}}
@@ -347,7 +368,7 @@
             <!-- Next Steps Section -->
             {{#if showNextSteps}}
             <div class="next-steps">
-                <h3><span class="status-icon">🚀</span>What's Next?</h3>
+                <h3>What's Next?</h3>
                 <ul>
                     {{#if isConfirmation}}
                         <li>Your order will move to manufacturing within 1-2 business days</li>

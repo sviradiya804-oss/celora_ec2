@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const Schema = require('../models/schema');
 const { v4: uuidv4, v1: uuidv1 } = require('uuid');
 const { calculateCartSummary, calculateProductPrice } = require('../utils/cartHelper');
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator');
 
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -18,6 +19,7 @@ const Cart = mongoose.models.cartModel || mongoose.model('cartModel', new mongoo
 const Jewelry = mongoose.models.jewelryModel || mongoose.model('jewelryModel', new mongoose.Schema(Schema.jewelry), 'jewelrys');
 const Coupon = mongoose.models.couponModel || mongoose.model('couponModel', new mongoose.Schema(Schema.coupon), 'coupons');
 const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
+const MetalPrice = mongoose.models.MetalPrice || mongoose.model('MetalPrice', new mongoose.Schema(Schema.metalPrice), 'metalprices');
 
 // User model
 let User;
@@ -47,9 +49,9 @@ function computeOrderAmountInCents(order) {
   // Prefer order.total if present, otherwise sum product totals
   const total = typeof order.total === 'number' && order.total > 0
     ? order.total
-    : (order.products || []).reduce((sum, p) => {
-      const price = p.priceAtTime || (p.productDetails && p.productDetails.price) || 0;
-      const qty = p.quantity || 1;
+    : (order.subOrders || []).reduce((sum, s) => {
+      const price = s.priceAtTime || (s.productDetails && s.productDetails.price) || 0;
+      const qty = s.quantity || 1;
       return sum + (price * qty);
     }, 0);
   return Math.round(Number(total) * 100);
@@ -81,6 +83,40 @@ async function computeCartTotal(cart) {
     ...summary,
     itemsWithPrices: summary.itemsWithDetails
   };
+}
+
+// Helper: Resolve metaldetail ID to actual metal details
+async function resolveMetalDetail(metalIdOrObject) {
+  if (!metalIdOrObject) return null;
+  
+  // If already an object with name, return it
+  if (typeof metalIdOrObject === 'object' && metalIdOrObject.name) {
+    return {
+      id: metalIdOrObject._id || metalIdOrObject.id,
+      name: metalIdOrObject.name,
+      type: metalIdOrObject.MetalType || metalIdOrObject.type,
+      original: metalIdOrObject
+    };
+  }
+  
+  // If it's an ID string/ObjectId, fetch from DB
+  if (typeof metalIdOrObject === 'string' || mongoose.Types.ObjectId.isValid(metalIdOrObject)) {
+    try {
+      const metalDoc = await MetalPrice.findById(metalIdOrObject).lean();
+      if (metalDoc) {
+        return {
+          id: metalDoc._id,
+          name: metalDoc.MetalName || metalDoc.name,
+          type: metalDoc.MetalType || metalDoc.type,
+          original: metalDoc
+        };
+      }
+    } catch (e) {
+      console.warn('Failed to fetch metal details:', e.message);
+    }
+  }
+  
+  return null;
 }
 
 // ============================================================
@@ -327,9 +363,10 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
     }
 
     // Create order first
-    const orderProducts = [];
+    const orderSubOrders = [];
     for (const itemData of itemsWithPrices) {
-      const { product, calculatedPrice, quantity, selectedVariant, productId } = itemData;
+      const { product, quantity, selectedVariant, productId } = itemData;
+      const calculatedPrice = itemData.unitPrice || itemData.priceAtTime || 0;
       if (product) {
         // Extract Details
         const variant = selectedVariant || {};
@@ -339,11 +376,19 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
         // Ring Size
         const ringSize = options.ringsize || customs.ringSize || null;
 
-        // Metal Type
+        // Metal Type - Resolve metaldetail to get actual metal name
         let metalType = customs.metalType || options.metalType;
+        let resolvedMetal = null;
+        
         if (!metalType && options.metaldetail) {
-          // If we have an ID or object, try to use it (or it might need population)
-          metalType = typeof options.metaldetail === 'object' ? options.metaldetail.name : options.metaldetail;
+          // Try to resolve the metaldetail ID to get actual metal details
+          resolvedMetal = await resolveMetalDetail(options.metaldetail);
+          if (resolvedMetal) {
+            metalType = resolvedMetal.name || resolvedMetal.type;
+          } else {
+            // Fallback: if it's an object, use the name property
+            metalType = typeof options.metaldetail === 'object' ? options.metaldetail.name : options.metaldetail;
+          }
         }
 
         // Diamond Type logic (DR/LC)
@@ -379,7 +424,8 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
           };
         }
 
-        orderProducts.push({
+        orderSubOrders.push({
+          subOrderId: generateSubOrderId(),
           productId: productId,
           quantity: quantity,
           type: product.type || 'Premade',
@@ -396,22 +442,44 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             material: product.material,
             price: calculatedPrice,
             cadCode: product.cadCode,
+            slug: product.slug || null,
             selectedVariant: selectedVariant,
-            // New mapped fields
             ringSize: ringSize,
             metalType: metalType,
-            diamondType: diamondType, // Natural/Lab
-            packaging: itemData.packaging || null
+            metalDetail: resolvedMetal ? {
+              id: resolvedMetal.id,
+              name: resolvedMetal.name,
+              type: resolvedMetal.type
+            } : null,
+            diamondType: diamondType,
+            packaging: itemData.packaging || null,
+            packagingType: product.packagingType || '-',
+            // Diamond details from cart item (custom diamond stock_id, prices, specs)
+            diamondDetails: {
+              ...(itemData.diamondDetails || {}),
+              shape: itemData.diamondDetails?.shape || product.shape || '-',
+              diamondType: itemData.diamondDetails?.diamondType || product.diamondType || diamondType || '-',
+              cut: itemData.diamondDetails?.cut || product.cut || '-',
+              clarity: itemData.diamondDetails?.clarity || itemData.diamondDetails?.clar || product.clarity || '-',
+              caratSize: itemData.diamondDetails?.caratSize || itemData.diamondDetails?.carats || product.caratSize || '-',
+              color: itemData.diamondDetails?.color || itemData.diamondDetails?.col || product.color || '-',
+              stock_id: itemData.diamondDetails?.stock_id || undefined,
+              price: itemData.diamondDetails?.price || undefined,
+              markup_price: itemData.diamondDetails?.markup_price || undefined,
+              lab: itemData.diamondDetails?.lab || undefined
+            }
           },
-          engravingDetails: engravingDetails
+          engravingDetails: engravingDetails,
+          status: 'Pending',
+          progress: {}
         });
       }
     }
 
     const order = new Order({
-      orderId: uuidv1(),
+      orderId: generateOrderId(),
       customer: userId || cart.userId || null,
-      products: orderProducts,
+      subOrders: orderSubOrders,
       total: finalTotal,
       subtotal: subtotal,
       discount: discountAmount,

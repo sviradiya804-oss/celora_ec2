@@ -51,7 +51,7 @@ const generateInvoice = (order, filepath) => {
 
     // === ITEMS ===
     doc.font('Helvetica');
-    const products = order.products || order.items || [];
+    const products = order.subOrders || order.items || [];
     products.forEach(item => {
       const title = item.productDetails?.title || item.title || item.name || 'Product';
       const qty = item.quantity || 1;

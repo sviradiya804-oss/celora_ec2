@@ -203,13 +203,19 @@ async function calculateCartSummary(cart) {
             if (!discountValue || discountValue <= 0) continue;
 
             // --- Calculate discount amount ---
+            // For Custom-type items, discount applies only to the setting price (not diamond markup).
+            const diamondMarkup = itemData.product?.type === 'Custom'
+                ? (Number(itemData.diamondDetails?.markup_price) || 0)
+                : 0;
+            const discountableSubtotal = Math.max(0, itemSubtotal - diamondMarkup);
+
             let currentDiscount = 0;
             const unit = (fd.discountUnit || '').trim();
             if (unit === '%') {
-                currentDiscount = (itemSubtotal * discountValue) / 100;
+                currentDiscount = (discountableSubtotal * discountValue) / 100;
             } else {
-                // Flat $ amount per item — cap at item subtotal
-                currentDiscount = Math.min(discountValue * (itemData.quantity || 1), itemSubtotal);
+                // Flat $ amount per item — cap at discountable portion
+                currentDiscount = Math.min(discountValue * (itemData.quantity || 1), discountableSubtotal);
             }
 
             if (currentDiscount > bestDiscountForThisItem) {
@@ -232,26 +238,91 @@ async function calculateCartSummary(cart) {
     // 3. Apply Manual Coupon
     let couponDiscountAmount = 0;
     if (cart.coupon && cart.coupon.code) {
-        const coupon = await Coupon.findOne({ couponCode: cart.coupon.code, isActive: true });
+        const coupon = await Coupon.findOne({ couponCode: cart.coupon.code, isActive: true, isDeleted: { $ne: true } });
         if (coupon) {
-            if (coupon.discountType === 'Percentage') {
-                couponDiscountAmount = (subtotal * coupon.discountValue) / 100;
-            } else if (coupon.discountType === 'Flat') {
-                // Flat coupons apply to the remaining balance after automatic discounts
-                couponDiscountAmount = Math.min(coupon.discountValue, Math.max(0, subtotal - flatDiscountAmount));
+            // Check minimum order amount
+            const meetsMinimum = subtotal >= (coupon.minimumAmount || 0);
+
+            // Check coupon date validity
+            const now = new Date();
+            const withinDateRange = (!coupon.dateRange?.start || new Date(coupon.dateRange.start) <= now)
+                && (!coupon.dateRange?.end || new Date(coupon.dateRange.end) >= now);
+
+            if (meetsMinimum && withinDateRange) {
+                // Calculate the eligible base for this coupon (respects category/product targeting)
+                let eligibleBase = 0;
+
+                for (const itemData of itemsWithDetails) {
+                    const product = itemData.product;
+
+                    // For Custom-type items, apply discount only to the setting price (not the diamond markup).
+                    // The diamond price is a pass-through cost and should not be discounted.
+                    const diamondMarkup = product.type === 'Custom'
+                        ? (Number(itemData.diamondDetails?.markup_price) || 0)
+                        : 0;
+                    const settingSubtotal = (itemData.unitPrice - diamondMarkup / (itemData.quantity || 1)) * (itemData.quantity || 1);
+                    const discountableAmount = Math.max(0, settingSubtotal);
+
+                    let itemEligible = false;
+
+                    if (!coupon.categoryWise && !coupon.productWise) {
+                        // Global coupon — applies to all items
+                        itemEligible = true;
+
+                    } else if (coupon.productWise && coupon.selectedProducts?.length > 0) {
+                        // Product-specific coupon
+                        if (coupon.selectedProducts.some(id => id.toString() === product._id.toString())) {
+                            itemEligible = true;
+                        }
+
+                    } else if (coupon.categoryWise && coupon.selectedCategory?.length > 0) {
+                        // Category-specific coupon — match product category against the allowed list
+                        const prodCatRaw = (product.category && typeof product.category === 'object')
+                            ? product.category.value
+                            : product.category;
+                        const prodCatSlug = normalizeCategory(prodCatRaw);
+
+                        const matched = coupon.selectedCategory.some(c => {
+                            // Also match diamondType categories ("Natural" / "Lab Grown")
+                            const catSlug = normalizeCategory(c);
+                            if (catSlug === prodCatSlug) return true;
+                            // Match Natural/Lab diamond type selection on the item
+                            const itemDiamondType = (itemData.diamondDetails?.diamondType || '').toLowerCase();
+                            if (catSlug === 'natural' && itemDiamondType === 'natural') return true;
+                            if ((catSlug === 'lab-grown' || catSlug === 'lab') && itemDiamondType.includes('lab')) return true;
+                            return false;
+                        });
+                        if (matched) itemEligible = true;
+                    }
+
+                    if (itemEligible) {
+                        eligibleBase += discountableAmount;
+                    }
+                }
+
+                if (eligibleBase > 0) {
+                    if (coupon.discountType === 'Percentage') {
+                        couponDiscountAmount = (eligibleBase * coupon.discountValue) / 100;
+                    } else if (coupon.discountType === 'Flat') {
+                        couponDiscountAmount = Math.min(coupon.discountValue, eligibleBase);
+                    }
+                }
             }
         }
     }
 
     const total = Math.max(0, subtotal - flatDiscountAmount - couponDiscountAmount);
 
+    // Round all prices to 2 decimal places to avoid floating-point artifacts
+    const roundPrice = (price) => Math.round(price * 100) / 100;
+
     return {
-        subtotal,
-        flatDiscountAmount,
-        couponDiscountAmount,
-        totalDiscount: flatDiscountAmount + couponDiscountAmount,
-        discountAmount: flatDiscountAmount + couponDiscountAmount, // Compatibility
-        total,
+        subtotal: roundPrice(subtotal),
+        flatDiscountAmount: roundPrice(flatDiscountAmount),
+        couponDiscountAmount: roundPrice(couponDiscountAmount),
+        totalDiscount: roundPrice(flatDiscountAmount + couponDiscountAmount),
+        discountAmount: roundPrice(flatDiscountAmount + couponDiscountAmount), // Compatibility
+        total: roundPrice(total),
         itemCount: cart.items.length,
         totalItems,
         hasItems: totalItems > 0,

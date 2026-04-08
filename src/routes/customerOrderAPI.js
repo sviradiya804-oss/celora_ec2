@@ -46,9 +46,48 @@ function formatCurrency(amount, currency = 'USD') {
 }
 
 /**
- * Helper function to enrich product data
+ * Helper function to detect if diamond is Natural or Lab-grown
+ * Checks variant metadata and price hints to determine diamond type
  */
-async function enrichProductData(product, index) {
+function detectDiamondType(selectedVariant, product, price) {
+  if (!selectedVariant) return 'Not Specified';
+  
+  // Check if variant contains explicit diamond type flag
+  if (selectedVariant.diamondType) {
+    const dType = selectedVariant.diamondType.toLowerCase();
+    if (dType.includes('natural') || dType.includes('dr')) return 'Natural (DR)';
+    if (dType.includes('lab') || dType.includes('lc') || dType.includes('lab grown')) return 'Lab Grown (LC)';
+  }
+  
+  // Check if variant contains price info indicating natural vs lab
+  if (selectedVariant.priceNatural && selectedVariant.priceLab) {
+    // If price matches lab price more closely, it's lab
+    if (Math.abs(price - selectedVariant.priceLab) < Math.abs(price - selectedVariant.priceNatural)) {
+      return 'Lab Grown (LC)';
+    }
+    return 'Natural (DR)';
+  }
+  
+  // Check product details for hints
+  if (product?.productDetails?.selectedVariant) {
+    const sv = product.productDetails.selectedVariant;
+    if (sv.diamondType) {
+      const dType = sv.diamondType.toLowerCase();
+      if (dType.includes('natural') || dType.includes('dr')) return 'Natural (DR)';
+      if (dType.includes('lab') || dType.includes('lc')) return 'Lab Grown (LC)';
+    }
+  }
+  
+  return 'Not Specified';
+}
+
+/**
+ * Helper function to enrich product data
+ * @param {Object} product - Product from order
+ * @param {number} index - Product index
+ * @param {string} currency - Order currency (USD, INR, etc.) - defaults to 'USD'
+ */
+async function enrichProductData(product, index, currency = 'USD') {
   let prodDoc = product.productId && typeof product.productId === 'object' ? product.productId : null;
   const existingDetails = product.productDetails || {};
 
@@ -77,6 +116,24 @@ async function enrichProductData(product, index) {
   const price = product.priceAtTime || existingDetails.price || prodDoc?.price || 0;
   const quantity = product.quantity || 1;
 
+  // Detect diamond type from variant selection
+  const diamondTypeDetected = detectDiamondType(
+    existingDetails.selectedVariant || prodDoc?.selectedVariant,
+    product,
+    price
+  );
+
+  // Build diamond details with all info
+  const baseDiamondDetails = existingDetails.diamondDetails || {
+    shape: prodDoc?.shape || '-',
+    diamondType: prodDoc?.diamondType || '-',
+    cut: prodDoc?.cut || '-',
+    clarity: prodDoc?.clarity || '-',
+    caratSize: prodDoc?.caratSize || '-',
+    color: prodDoc?.color || '-',
+    priceWithMargin: prodDoc?.priceWithMargin || '-'
+  };
+
   return {
     id: prodDoc?._id || product.productId || `product-${index}`,
     title: existingDetails.title || existingDetails.name || prodDoc?.title || prodDoc?.name || `Product ${index + 1}`,
@@ -85,12 +142,13 @@ async function enrichProductData(product, index) {
     material: existingDetails.material || prodDoc?.material || '',
     quantity: quantity,
     price: price,
-    formattedPrice: formatCurrency(price),
+    formattedPrice: formatCurrency(price, currency),
     total: price * quantity,
-    formattedTotal: formatCurrency(price * quantity),
+    formattedTotal: formatCurrency(price * quantity, currency),
     images: images,
     primaryImage: images.length > 0 ? images[0] : null,
     type: product.type || 'jewelry',
+    slug: existingDetails.slug || prodDoc?.slug || null,  // ✅ ADD SLUG
     // Include engraving details if present
     engraving: product.engravingDetails?.hasEngraving ? {
       text: product.engravingDetails.engravingText,
@@ -102,7 +160,18 @@ async function enrichProductData(product, index) {
     // Include metal/variation selection if available
     selectedMetal: existingDetails.selectedMetal || prodDoc?.selectedMetal,
     selectedVariation: existingDetails.selectedVariation || prodDoc?.selectedVariation,
-    cadCode: existingDetails.cadCode || prodDoc?.cadCode
+    selectedVariant: existingDetails.selectedVariant || prodDoc?.selectedVariant,  // ✅ INCLUDE VARIANT WITH DIAMOND TYPE
+    cadCode: existingDetails.cadCode || prodDoc?.cadCode,
+    // Product details from order snapshot
+    metalType: existingDetails.metalType || prodDoc?.metalType || '-',
+    ringSize: existingDetails.ringSize || prodDoc?.ringSize || '-',
+    packagingType: existingDetails.packagingType || prodDoc?.packagingType || '-',
+    estimatedDeliveryDays: existingDetails.estimatedDeliveryDays || prodDoc?.estimatedDeliveryDays || 5,
+    // Diamond/Stone details with actual type (Natural/Lab)
+    diamondDetails: {
+      ...baseDiamondDetails,
+      actualType: diamondTypeDetected // "Natural (DR)" or "Lab Grown (LC)"
+    }
   };
 }
 
@@ -226,7 +295,7 @@ router.get('/', protect, async (req, res) => {
         paymentStatus: order.paymentStatus,
         total: order.total,
         formattedTotal: formatCurrency(order.total, order.currency),
-        productCount: order.products?.length || 0,
+        itemCount: order.subOrders?.length || 0,
         createdOn: order.createdOn,
         updatedOn: order.updatedOn,
         orderDate: new Date(order.createdOn).toLocaleDateString(),
@@ -234,8 +303,8 @@ router.get('/', protect, async (req, res) => {
         progressPercentage: (progressSteps.length / 5) * 100,
         isDelivered: !!order.progress?.delivered?.date,
         canTrack: !!order.progress?.outForDelivery?.trackingId,
-        // Include first product image as order thumbnail
-        thumbnail: order.products?.[0]?.imageUrl || order.products?.[0]?.productDetails?.images?.[0] || null,
+        // Include first sub-order image as order thumbnail
+        thumbnail: order.subOrders?.[0]?.imageUrl || order.subOrders?.[0]?.productDetails?.images?.[0] || null,
         // Sub-orders summary for list view
         subOrders: (order.subOrders || []).map(sub => ({
           subOrderId: sub.subOrderId,
@@ -296,7 +365,6 @@ router.get('/:orderId', protect, async (req, res) => {
 
     // Find order and verify ownership
     const order = await Order.findOne(query)
-      .populate('products.productId')
       .select('-__v -updatedBy')
       .lean();
 
@@ -306,11 +374,6 @@ router.get('/:orderId', protect, async (req, res) => {
         error: 'Order not found'
       });
     }
-
-    // Enrich product data
-    const enrichedProducts = await Promise.all(
-      (order.products || []).map((product, index) => enrichProductData(product, index))
-    );
 
     // Format progress
     const progressSteps = formatProgress(order.progress);
@@ -372,16 +435,22 @@ router.get('/:orderId', protect, async (req, res) => {
         day: 'numeric'
       }),
 
-      // Products
-      products: enrichedProducts,
-      productCount: enrichedProducts.length,
-      hasMultipleProducts: enrichedProducts.length > 1,
+      // Items (from subOrders)
+      itemCount: (order.subOrders || []).length,
+      hasMultipleItems: (order.subOrders || []).length > 1,
 
       // Pricing
       subtotal: subtotal,
       formattedSubtotal: formatCurrency(subtotal, order.currency),
       discount: discount,
       formattedDiscount: formatCurrency(discount, order.currency),
+      coupon: order.coupon ? {
+        code: order.coupon.code,
+        discountType: order.coupon.discountType,
+        discountValue: order.coupon.discountValue,
+        appliedDiscount: order.coupon.discount,
+        formattedDiscount: formatCurrency(order.coupon.discount || 0, order.currency)
+      } : null,
       shippingCost: shippingCost,
       formattedShippingCost: formatCurrency(shippingCost, order.currency),
       tax: tax,
@@ -455,24 +524,62 @@ router.get('/:orderId', protect, async (req, res) => {
       } : null,
 
       // Sub-orders — one per item, each with its own status & progress
-      subOrders: (order.subOrders || []).map(sub => ({
-        subOrderId: sub.subOrderId,
-        status: sub.status,
-        productId: sub.productId,
-        quantity: sub.quantity,
-        priceAtTime: sub.priceAtTime,
-        imageUrl: sub.imageUrl,
-        productDetails: sub.productDetails,
-        progress: sub.progress || {},
-        engravingDetails: sub.engravingDetails
-      })),
+      subOrders: (order.subOrders || []).map((sub, idx) => {
+        const unitPrice = sub.priceAtTime || sub.productDetails?.price || sub.price || 0;
+        const quantity = sub.quantity || 1;
+        const totalPrice = unitPrice * quantity;
+        return {
+          subOrderId: sub.subOrderId,
+          status: sub.status,
+          productId: sub.productId,
+          quantity: quantity,
+          unitPrice: unitPrice,
+          totalPrice: totalPrice,
+          itemAmount: totalPrice, // Total amount for this item
+          priceAtTime: sub.priceAtTime,
+          imageUrl: sub.imageUrl,
+          productDetails: sub.productDetails,
+          progress: sub.progress || {},
+          engravingDetails: sub.engravingDetails
+        };
+      }),
       hasSubOrders: Array.isArray(order.subOrders) && order.subOrders.length > 0,
+
+      // Pricing breakdown by sub-order
+      pricingBreakdown: {
+        subOrders: (order.subOrders || []).map((sub, idx) => {
+          const unitPrice = sub.priceAtTime || sub.productDetails?.price || sub.price || 0;
+          const quantity = sub.quantity || 1;
+          return {
+            subOrderId: sub.subOrderId,
+            productId: sub.productId,
+            title: sub.productDetails?.title || sub.productDetails?.name || `Item ${idx + 1}`,
+            slug: sub.productDetails?.slug || null,
+            quantity: quantity,
+            unitPrice: unitPrice,
+            totalPrice: unitPrice * quantity,
+            status: sub.status,
+            metalDetail: sub.productDetails?.metalDetail || null,
+            currency: order.currency || 'USD'
+          };
+        }),
+        summary: {
+          subtotal: subtotal,
+          discount: discount,
+          shipping: shippingCost,
+          tax: tax,
+          total: order.total,
+          currency: order.currency || 'USD'
+        }
+      },
 
       // Additional info
       invoiceUrl: order.invoicePath,
       hasInvoice: !!order.invoicePath,
       customerNotes: order.customerNotes || order.notes,
-      specialInstructions: order.specialInstructions
+      specialInstructions: order.specialInstructions,
+      estimatedDeliveryDays: order.estimatedDeliveryDays || 5,
+      expectedDeliveryDate: order.expectedDeliveryDate
     };
 
     res.json({

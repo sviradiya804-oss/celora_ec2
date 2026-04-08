@@ -6,6 +6,7 @@ const { uploadToAzureBlob, deleteFromAzureBlob } = require('../services/azureSto
 const { uploadFilesByFieldName } = require('../services/optimizedUploadService'); // Import optimized upload service
 const updateExchangeRates = require('../utils/exchangeRateUpdater'); // Import the exchange rate updater
 const logAction = require('../utils/logAction'); // Import the logging utility
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator'); // Import ID generator
 const {
   sendOrderConfirmedEmail,
   sendManufacturingEmail,
@@ -387,8 +388,25 @@ exports.insert = async (req, res, next) => {
       // Audit Fields
       data.createdBy = userId;
       data.updatedBy = userId;
-      data.referenceId = uuid.v1();
-      data[`${indexName}Id`] = uuid.v1();
+      
+      // Special handling for orders: use short IDs
+      if (indexName === 'order') {
+        data.orderId = generateOrderId(); // Short 12-char ID
+        // referenceId is removed - use orderId instead
+        
+        // Generate subOrderIds for each sub-order
+        if (data.subOrders && Array.isArray(data.subOrders)) {
+          data.subOrders = data.subOrders.map(subOrder => ({
+            ...subOrder,
+            subOrderId: generateSubOrderId() // Short 12-char ID for each sub-order
+          }));
+        }
+      } else {
+        // For other entities, keep the existing UUID pattern
+        data.referenceId = uuid.v1();
+        data[`${indexName}Id`] = uuid.v1();
+      }
+      
       data.createdOn = new Date().toISOString();
       data.updatedOn = new Date().toISOString();
 
@@ -439,15 +457,35 @@ exports.insert = async (req, res, next) => {
 
     // --- BULK INSERT ---
     const now = new Date().toISOString();
-    let bulkData = body.map((entry) => ({
-      ...entry,
-      createdBy: userId,
-      updatedBy: userId,
-      referenceId: uuid.v1(),
-      [`${indexName}Id`]: uuid.v1(),
-      createdOn: now,
-      updatedOn: now
-    }));
+    let bulkData = body.map((entry) => {
+      const item = {
+        ...entry,
+        createdBy: userId,
+        updatedBy: userId,
+        createdOn: now,
+        updatedOn: now
+      };
+
+      // Special handling for orders: use short IDs
+      if (indexName === 'order') {
+        item.orderId = generateOrderId(); // Short 12-char ID
+        // referenceId is removed - use orderId instead
+        
+        // Generate subOrderIds for each sub-order
+        if (item.subOrders && Array.isArray(item.subOrders)) {
+          item.subOrders = item.subOrders.map(subOrder => ({
+            ...subOrder,
+            subOrderId: generateSubOrderId() // Short 12-char ID for each sub-order
+          }));
+        }
+      } else {
+        // For other entities, keep the existing UUID pattern
+        item.referenceId = uuid.v1();
+        item[`${indexName}Id`] = uuid.v1();
+      }
+
+      return item;
+    });
 
     // Enrich all jewelry items in bulk
     if (indexName === 'jewelry') {
@@ -709,7 +747,7 @@ exports.update = async (req, res, next) => {
       const Model =
         mongoose.models['orderModel'] || mongoose.model('orderModel', Schema['order'], 'orders');
       const existingDocument = await Model.findOne({
-        $or: [{ orderId: id }, { referenceId: id }]
+        orderId: id
       });
       if (!existingDocument) {
         return next(new ApiError(404, 'Order not found for updating.', { id }));
@@ -1424,10 +1462,51 @@ exports.findOne = async (req, res, next) => {
       }
     }
 
-    const document = await Model.findOne(query);
+    let query_chain = Model.findOne(query);
+    
+    let document = await query_chain.lean();
 
     if (!document) {
       return next(new ApiError(404, 'Document not found', { id }));
+    }
+
+    // Add pricingBreakdown for orders
+    if (indexName === 'order') {
+      const orderTotal = document.total || 0;
+      const totalSubOrderItems = (document.subOrders || []).reduce((sum, s) => sum + (s.quantity || 1), 0);
+
+      const subOrderBreakdown = (document.subOrders || []).map((s, idx) => {
+        let unitPrice = s.priceAtTime || s.productDetails?.price || s.price || 0;
+        
+        if (unitPrice === 0 && orderTotal > 0 && totalSubOrderItems > 0) {
+          unitPrice = orderTotal / totalSubOrderItems;
+        }
+        
+        const quantity = s.quantity || 1;
+        const totalPrice = unitPrice * quantity;
+        
+        return {
+          subOrderId: s.subOrderId,
+          productId: s.productId,
+          title: s.productDetails?.title || s.productDetails?.name || `Item ${idx + 1}`,
+          slug: s.productDetails?.slug || null,
+          quantity: quantity,
+          unitPrice: Math.round(unitPrice * 100) / 100,
+          totalPrice: Math.round(totalPrice * 100) / 100,
+          itemAmount: Math.round(totalPrice * 100) / 100,
+          status: s.status,
+          variant: s.productDetails?.selectedVariant || null,
+          metalDetail: s.productDetails?.metalDetail || null,
+          metalType: s.productDetails?.metalType || null
+        };
+      });
+
+      document.pricingBreakdown = {
+        subOrders: subOrderBreakdown,
+        subtotal: document.subtotal || document.total,
+        discount: document.discount || 0,
+        total: document.total
+      };
     }
 
     res.status(200).json(document);
@@ -1932,9 +2011,19 @@ exports.find = async (req, res, next) => {
 
         // Set up distinct unwind paths since arrays are nested differently
         const unwindPaths = [];
+        let priceAggField = priceFieldAgg; // the field to min/max against
+        let colorMatchStage = null;
+
         if (priceFieldAgg.includes('addedDiamonds')) {
           unwindPaths.push({ $unwind: "$addedDiamonds.selectedDiamonds" });
           unwindPaths.push({ $unwind: "$addedDiamonds.selectedDiamonds.metalPricing" });
+          // Prices for both Natural and Lab variations live in priceNatural.
+          // Scope the aggregation to the correct variation by color.
+          priceAggField = 'addedDiamonds.selectedDiamonds.metalPricing.priceNatural';
+          const isLabAgg = priceFieldAgg.endsWith('Lab') || (query.diamondType || '').toLowerCase() === 'lab';
+          colorMatchStage = isLabAgg
+            ? { 'addedDiamonds.selectedDiamonds.color': { $regex: /\(LC\)/i } }
+            : { 'addedDiamonds.selectedDiamonds.color': { $not: /\(LC\)/i } };
         } else {
           unwindPaths.push({ $unwind: "$pricing.metalPricing" });
         }
@@ -1942,12 +2031,13 @@ exports.find = async (req, res, next) => {
         const priceAgg = await Model.aggregate([
           { $match: filterQuery },
           ...unwindPaths,
-          { $match: { [`${priceFieldAgg}`]: { $gt: 0 } } }, // Exclude zero/uncomputed prices
+          ...(colorMatchStage ? [{ $match: colorMatchStage }] : []),
+          { $match: { [`${priceAggField}`]: { $gt: 0 } } }, // Exclude zero/uncomputed prices
           {
             $group: {
               _id: null,
-              min: { $min: `$${priceFieldAgg}` },
-              max: { $max: `$${priceFieldAgg}` }
+              min: { $min: `$${priceAggField}` },
+              max: { $max: `$${priceAggField}` }
             }
           }
         ]);
@@ -1974,12 +2064,20 @@ exports.find = async (req, res, next) => {
 
         // Find which base array to elemMatch over
         if (priceField.includes('addedDiamonds')) {
+          // Both Natural and Lab prices are stored in the `priceNatural` key.
+          // Natural variations have color "(DR)", Lab variations have color "(LC)".
+          // We must scope the $elemMatch to the correct variation so that a Lab
+          // price entry doesn't satisfy a Natural price filter and vice versa.
+          const isLabPrice = priceField.endsWith('Lab') || (query.diamondType || '').toLowerCase() === 'lab';
+          const colorFilter = isLabPrice
+            ? { color: { $regex: /\(LC\)/i } }   // Lab diamond variation
+            : { color: { $not: /\(LC\)/i } };      // Natural diamond variation (anything not LC)
+
           filterQuery['addedDiamonds.selectedDiamonds'] = {
             $elemMatch: {
+              ...colorFilter,
               metalPricing: {
-                $elemMatch: {
-                  [priceField.endsWith('Lab') ? 'priceLab' : 'priceNatural']: range
-                }
+                $elemMatch: { priceNatural: range }  // always priceNatural — priceLab doesn't exist in DB
               }
             }
           };

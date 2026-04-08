@@ -3,6 +3,7 @@ const router = express.Router();
 const Stripe = require('stripe');
 const mongoose = require('mongoose');
 const Schema = require('../models/schema');
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator');
 const { v4: uuidv4 } = require('uuid');
 const { calculateCartSummary } = require('../utils/cartHelper');
 const FlatDiscount = mongoose.models.flatDiscountModel || mongoose.model('flatDiscountModel', new mongoose.Schema(Schema.flatdiscount), 'flatdiscounts');
@@ -147,31 +148,28 @@ router.post('/', async (req, res) => {
       return res.status(402).json({ success: false, error: 'Charge failed', charge });
     }
 
-    // Create Order from cart
-    const newOrder = new Order({
-      orderId: `ORD-${uuidv4()}`,
-      customer: cart.userId || null,
-      products: [],
-      subtotal: summary.subtotal,
-      discount: summary.totalDiscount,
-      total: summary.total,
-      paymentStatus: 'paid',
-      paymentDetails: {
-        paymentMethod: 'card',
-        amountPaid: summary.total,
-        currency,
-        stripeChargeId: charge.id,
-        cardChecksum: typeof cardNumber === 'string' && cardNumber.startsWith('tok_') ? cardNumber : undefined
-      },
-      status: 'Confirmed',
-      createdOn: new Date()
-    });
-
-    // Populate products snapshot
+    // Build sub-orders
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5;
+    
+    console.log('\n[CHECKOUT DEBUG] Cart items:', cart.items.length);
+    
     for (const item of cart.items) {
-      // try to get product details
-      let prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
-
+      console.log('\n[CHECKOUT] Processing item:', item.productId);
+      console.log('  item.priceAtTime:', item.priceAtTime);
+      console.log('  item.diamondDetails:', item.diamondDetails ? Object.keys(item.diamondDetails) : 'UNDEFINED');
+      
+      const prod = await Jewelry.findById(item.productId).lean() || await Product.findById(item.productId).lean();
+      console.log('  prod found:', !!prod);
+      if (prod) {
+        console.log('  prod.price:', prod.price);
+        console.log('  prod.name/title:', prod.title || prod.name);
+      }
+      
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = prod?.estimatedDeliveryDays || 5;
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
       let category = prod?.category;
       try {
         if (typeof category === 'string' && category.trim().startsWith('{')) {
@@ -188,18 +186,98 @@ router.post('/', async (req, res) => {
         imageUrl: (prod.images && prod.images[0]) || prod.imageUrl || null,
         price: prod.price || item.priceAtTime || 0,
         cadCode: prod.cadCode,
-        category: category
-      } : (item.productDetails || {});
-
-      newOrder.products.push({
+        category: category,
+        material: prod.material,
+        metalType: prod.metalType || prod.metal || '-',
+        slug: prod.slug || null,
+        // Diamond/Stone Details - Merge custom diamond from cart with product fallback
+        diamondDetails: {
+          // First use custom diamond from cart (has stock_id, custom prices)
+          ...(item.diamondDetails || {}),
+          // Then fallback to product details if not in custom diamond
+          shape: item.diamondDetails?.shape || prod.shape || item.selectedVariant?.shape || '-',
+          diamondType: item.diamondDetails?.diamondType || prod.diamondType || item.selectedVariant?.diamondType || '-',
+          cut: item.diamondDetails?.cut || prod.cut || item.selectedVariant?.cut || '-',
+          clarity: item.diamondDetails?.clarity || item.diamondDetails?.clar || prod.clarity || item.selectedVariant?.clarity || '-',
+          caratSize: item.diamondDetails?.caratSize || item.diamondDetails?.carats || prod.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+          color: item.diamondDetails?.color || item.diamondDetails?.col || prod.color || item.selectedVariant?.color || '-',
+          // Price from custom diamond takes precedence (markup_price for customer-facing price)
+          priceWithMargin: item.diamondDetails?.markup_price || item.diamondDetails?.priceWithMargin || item.selectedVariant?.priceWithMargin || prod.price || '-',
+          // Stock ID is critical for custom diamonds
+          stock_id: item.diamondDetails?.stock_id || undefined
+        },
+        // Additional Details
+        ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+        estimatedDeliveryDays: productDeliveryDays,
+        packaging: item.packaging || null,  // Store packaging ObjectId reference
+        packagingType: prod.packagingType || '-'
+      } : {
+        // CRITICAL FIX: When prod not found (e.g., jewelry deleted), 
+        // ensure we preserve pricing data from cartitem + diamondDetails from custom diamond
+        ...(item.productDetails || {}),
+        // Override with cart values if they exist
+        price: item.priceAtTime || (item.productDetails?.price) || 0,
+        // Merge diamondDetails from cart item (has custom prices & stock_id)
+        diamondDetails: {
+          ...(item.productDetails?.diamondDetails || {}),
+          ...(item.diamondDetails || {})
+        }
+      };
+      
+      const priceAtTime = item.priceAtTime || productDetails.price || 0;
+      const imageUrl = productDetails.imageUrl || null;
+      
+      console.log('  Final priceAtTime:', priceAtTime);
+      console.log('  Final diamondDetails keys:', productDetails.diamondDetails ? Object.keys(productDetails.diamondDetails) : 'UNDEFINED');
+      if (!prod) {
+        console.log('  ⚠️ JEWELRY NOT FOUND - using fallback:');
+        console.log('    item.priceAtTime:', item.priceAtTime);
+        console.log('    item.productDetails exists:', !!item.productDetails);
+        console.log('    item.diamondDetails exists:', !!item.diamondDetails);
+      }
+      
+      orderSubOrders.push({
+        subOrderId: generateSubOrderId(),
         productId: item.productId,
-        productDetails,
-        imageUrl: productDetails.imageUrl || null,
-        priceAtTime: item.priceAtTime || productDetails.price || 0,
         quantity: item.quantity || 1,
-        engravingOptions: item.engravingOptions || null
+        type: prod?.type || 'Premade',
+        priceAtTime,
+        imageUrl,
+        productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
       });
     }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
+    // Create Order from cart
+    const newOrder = new Order({
+      orderId: generateOrderId(),
+      customer: cart.userId || null,
+      subOrders: orderSubOrders,
+      subtotal: summary.subtotal,
+      discount: summary.totalDiscount,
+      total: summary.total,
+      expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
+      paymentStatus: 'paid',
+      paymentDetails: {
+        paymentMethod: 'card',
+        amountPaid: summary.total,
+        currency,
+        stripeChargeId: charge.id,
+        cardChecksum: typeof cardNumber === 'string' && cardNumber.startsWith('tok_') ? cardNumber : undefined
+      },
+      status: 'Confirmed',
+      createdOn: new Date()
+    });
+
+
 
     await newOrder.save();
 

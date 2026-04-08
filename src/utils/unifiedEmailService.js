@@ -123,7 +123,17 @@ const sendUnifiedOrderEmail = async (emailData) => {
             [] // Inline images (empty for now, can be enhanced later)
         );
         
-        console.log(`Order ${emailData.newStatus} email sent successfully to ${emailData.customerEmail}`);
+        // Handle both old (throws error) and new (returns object) API
+        if (result && result.success === false) {
+            console.warn(`⚠️ Order ${emailData.newStatus} email failed to send to ${emailData.customerEmail}:`, result.error);
+            return { 
+                success: false, 
+                error: result.error || 'Failed to send email',
+                details: result
+            };
+        }
+        
+        console.log(`✅ Order ${emailData.newStatus} email sent successfully to ${emailData.customerEmail}`);
         return { success: true, messageId: result?.messageId || 'sent', result };
 
     } catch (error) {
@@ -139,7 +149,7 @@ const sendUnifiedOrderEmail = async (emailData) => {
         }
         
         // If Azure credentials issue
-        if (error.message?.includes('authentication') || error.message?.includes('credentials')) {
+        if (error.message?.includes('authentication') || error.message?.includes('credentials') || error.message?.includes('initialized')) {
             return { 
                 success: false, 
                 error: 'Email service authentication failed. Please check AZURE_COMMUNICATION_SERVICES_CONNECTION_STRING in .env',

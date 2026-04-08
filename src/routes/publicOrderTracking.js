@@ -123,8 +123,11 @@ function formatProgress(progress) {
 
 /**
  * Helper function to enrich product data
+ * @param {Object} product - Product from order
+ * @param {number} index - Product index
+ * @param {string} currency - Order currency (USD, INR, etc.) - defaults to 'USD'
  */
-async function enrichProductData(product, index) {
+async function enrichProductData(product, index, currency = 'USD') {
   let prodDoc = product.productId && typeof product.productId === 'object' ? product.productId : null;
   const existingDetails = product.productDetails || {};
 
@@ -161,12 +164,13 @@ async function enrichProductData(product, index) {
     material: existingDetails.material || prodDoc?.material || '',
     quantity: quantity,
     price: price,
-    formattedPrice: formatCurrency(price),
+    formattedPrice: formatCurrency(price, currency),
     total: price * quantity,
-    formattedTotal: formatCurrency(price * quantity),
+    formattedTotal: formatCurrency(price * quantity, currency),
     images: images,
     primaryImage: images.length > 0 ? images[0] : null,
-    type: product.type || 'jewelry'
+    type: product.type || 'jewelry',
+    slug: existingDetails.slug || prodDoc?.slug
   };
 }
 
@@ -197,7 +201,6 @@ router.post('/track-order', async (req, res) => {
     // Find order by orderId and populate customer
     const order = await Order.findOne({ orderId })
       .populate('customer', 'email firstName lastName name')
-      .populate('products.productId')
       .lean();
 
     if (!order) {
@@ -219,10 +222,26 @@ router.post('/track-order', async (req, res) => {
       });
     }
 
-    // Enrich product data
-    const enrichedProducts = await Promise.all(
-      (order.products || []).map((product, index) => enrichProductData(product, index))
-    );
+    // Build items from subOrders
+    const enrichedProducts = (order.subOrders || []).map((sub, index) => {
+      const unitPrice = sub.priceAtTime || sub.productDetails?.price || 0;
+      const quantity = sub.quantity || 1;
+      return {
+        id: sub.productId || `item-${index}`,
+        title: sub.productDetails?.title || sub.productDetails?.name || `Item ${index + 1}`,
+        description: sub.productDetails?.description || '',
+        category: sub.productDetails?.category || '',
+        material: sub.productDetails?.material || '',
+        quantity,
+        price: unitPrice,
+        total: unitPrice * quantity,
+        images: sub.imageUrl ? [sub.imageUrl] : (sub.productDetails?.images || []),
+        primaryImage: sub.imageUrl || sub.productDetails?.images?.[0] || null,
+        metalType: sub.productDetails?.metalType || '-',
+        ringSize: sub.productDetails?.ringSize || '-',
+        diamondDetails: sub.productDetails?.diamondDetails || {}
+      };
+    });
 
     // Format progress
     const progressSteps = formatProgress(order.progress);
@@ -300,9 +319,9 @@ router.post('/track-order', async (req, res) => {
       // Customer info (limited)
       customerName: order.customer?.firstName || order.customer?.name || order.customerData?.name || 'Valued Customer',
 
-      // Products
-      products: enrichedProducts,
-      productCount: enrichedProducts.length,
+      // Items
+      items: enrichedProducts,
+      itemCount: enrichedProducts.length,
 
       // Pricing
       total: order.total,

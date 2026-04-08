@@ -6,6 +6,7 @@ const Schema = require('../models/schema.js');
 const Stripe = require("stripe");
 const jwt = require('jsonwebtoken');
 const { calculateCartSummary, calculateProductPrice } = require('../utils/cartHelper');
+const { generateOrderId, generateSubOrderId } = require('../utils/idGenerator');
 require("dotenv").config();
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
@@ -267,6 +268,30 @@ router.post("/add", async (req, res) => {
     // Accept both 'productId' and '_id' parameter names for flexibility
     productId = productId || _id;
 
+    // ─── Transform diamondDetails to fix boolean casting issues ───────────────────
+    // Frontend may send lab as empty string "", but schema expects boolean
+    if (diamondDetails) {
+      const diamondType = diamondDetails.diamondType || '';
+      const isLabGrown = diamondType.toLowerCase().includes('lab');
+      
+      // Convert empty string to proper boolean
+      if (diamondDetails.lab === '' || diamondDetails.lab === null || diamondDetails.lab === undefined) {
+        diamondDetails.lab = isLabGrown;
+      }
+      
+      // Ensure all numeric fields are proper numbers
+      if (diamondDetails.carats !== undefined && diamondDetails.carats !== null) {
+        diamondDetails.carats = Number(diamondDetails.carats) || 0;
+      }
+      if (diamondDetails.price !== undefined && diamondDetails.price !== null) {
+        diamondDetails.price = Number(diamondDetails.price) || 0;
+      }
+      if (diamondDetails.markup_price !== undefined && diamondDetails.markup_price !== null) {
+        diamondDetails.markup_price = Number(diamondDetails.markup_price) || 0;
+      }
+    }
+    // ─────────────────────────────────────────────────────────────────────────────
+
     console.log("Received productId:", productId);
 
     if (!productId) {
@@ -312,6 +337,17 @@ router.post("/add", async (req, res) => {
       || calculateProductPrice(product, selectedOptions)
       || getJewelryPrice(product, draftItem)
       || 0;
+
+    // For Custom-type jewelry (e.g. engagement rings with user-selected diamonds),
+    // automatically add the diamond's customer-facing markup price to the setting price.
+    // Premade jewelry already has the diamond baked into its price — don't double-count.
+    if (product.type === 'Custom' && diamondDetails?.markup_price > 0) {
+      // If no explicit price was provided by the frontend, add diamond price to setting price
+      // If frontend already sent a combined price, trust it (don't double-add)
+      if (!price) {
+        calculatedPrice += Number(diamondDetails.markup_price);
+      }
+    }
 
     console.log("Product pricing info:", {
       productId: product._id,
@@ -483,7 +519,31 @@ router.put("/update", async (req, res) => {
 
     item.quantity = quantity;
     if (engravingOptions) item.engravingOptions = engravingOptions;
-    if (diamondDetails) item.diamondDetails = diamondDetails;
+    
+    // Transform diamondDetails to fix boolean casting issues
+    if (diamondDetails) {
+      const diamondType = diamondDetails.diamondType || '';
+      const isLabGrown = diamondType.toLowerCase().includes('lab');
+      
+      // Convert empty string to proper boolean
+      if (diamondDetails.lab === '' || diamondDetails.lab === null || diamondDetails.lab === undefined) {
+        diamondDetails.lab = isLabGrown;
+      }
+      
+      // Ensure all numeric fields are proper numbers
+      if (diamondDetails.carats !== undefined && diamondDetails.carats !== null) {
+        diamondDetails.carats = Number(diamondDetails.carats) || 0;
+      }
+      if (diamondDetails.price !== undefined && diamondDetails.price !== null) {
+        diamondDetails.price = Number(diamondDetails.price) || 0;
+      }
+      if (diamondDetails.markup_price !== undefined && diamondDetails.markup_price !== null) {
+        diamondDetails.markup_price = Number(diamondDetails.markup_price) || 0;
+      }
+      
+      item.diamondDetails = diamondDetails;
+    }
+    
     await cart.save();
 
     res.json({ message: "Quantity updated", cart });
@@ -776,7 +836,9 @@ router.get("/:userId", async (req, res) => {
     const validItems = [];
     for (const item of cart.items) {
       if (item.productId) {
-        const price = getJewelryPrice(item.productId, item) || item.priceAtTime || item.productId.price || 0;
+        // Use stored priceAtTime first (it already includes custom diamond markup set at add-to-cart time)
+        // Only fall back to getJewelryPrice if no price was stored
+        const price = item.priceAtTime || getJewelryPrice(item.productId, item) || item.productId.price || 0;
         const itemTotal = price * item.quantity;
 
         // Normalize category if it's stringified JSON
@@ -901,7 +963,11 @@ router.post("/apply-coupon", async (req, res) => {
       }
     }
 
-    const cart = await Cart.findOne({ sessionId, userId, isCheckedOut: false });
+    // Build cart query: prefer sessionId+userId match, fall back to userId-only
+    const cartQuery = userId
+      ? (sessionId ? { sessionId, userId, isCheckedOut: false } : { userId, isCheckedOut: false })
+      : { sessionId, isCheckedOut: false };
+    const cart = await Cart.findOne(cartQuery);
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
     }
@@ -948,18 +1014,22 @@ router.post("/apply-coupon", async (req, res) => {
         const productCatValue = (product.category && typeof product.category === 'object' && product.category.value)
           ? product.category.value
           : (typeof product.category === 'string' ? product.category : '');
-        const isEligibleCategory = coupon.selectedCategory.some(cat =>
-          cat.categoryName &&
-          productCatValue.toLowerCase().trim() === cat.categoryName.toLowerCase().trim()
-        );
+        
+        const isEligibleCategory = coupon.selectedCategory.some(cat => {
+          // selectedCategory items may be plain strings ("Pendant") or objects ({ categoryName: "Pendant" })
+          const catName = typeof cat === 'string' ? cat : (cat.categoryName || cat.value || '');
+          return catName && productCatValue.toLowerCase().trim() === catName.toLowerCase().trim();
+        });
         if (isEligibleCategory) {
           isEligible = true;
         }
       } else if (coupon.productWise && coupon.selectedProducts && coupon.selectedProducts.length > 0) {
         // Product-specific coupon
-        const isEligibleProduct = coupon.selectedProducts.some(prod =>
-          prod.productObjectId && prod.productObjectId.toString() === product._id.toString()
-        );
+        // selectedProducts may be ObjectId strings or objects ({ productObjectId: '...' })
+        const isEligibleProduct = coupon.selectedProducts.some(prod => {
+          const prodId = typeof prod === 'string' ? prod : (prod.productObjectId || prod._id || prod.id || '');
+          return prodId && prodId.toString() === product._id.toString();
+        });
         if (isEligibleProduct) {
           isEligible = true;
         }
@@ -1263,21 +1333,6 @@ router.post("/checkout", async (req, res) => {
     }
     console.log(userId, sessionId, stripeCurrency);
 
-    // Parse shipping details if provided
-    let parsedShippingDetails = null;
-    if (shippingDetails) {
-      parsedShippingDetails = {
-        estimatedDeliveryDays: shippingDetails.estimatedDeliveryDays || 5,
-        deliveryDateRange: {
-          start: shippingDetails.deliveryDateStart ? new Date(shippingDetails.deliveryDateStart) : null,
-          end: shippingDetails.deliveryDateEnd ? new Date(shippingDetails.deliveryDateEnd) : null
-        },
-        shippingMethod: shippingDetails.shippingMethod || 'Standard',
-        shippingCost: shippingDetails.shippingCost || 0
-      };
-      console.log("Parsed shipping details:", parsedShippingDetails);
-    }
-
     // Find cart and populate customer data
     const cart = await Cart.findOne({
       sessionId,
@@ -1286,6 +1341,33 @@ router.post("/checkout", async (req, res) => {
     });
     if (!cart) {
       return res.status(404).json({ error: "Cart not found" });
+    }
+
+    // ✅ DYNAMIC: Calculate max estimatedDeliveryDays from products (not static)
+    let maxDeliveryDays = 5; // safe default
+    for (const item of cart.items) {
+      const product = await Jewelry.findById(item.productId);
+      if (product && product.estimatedDeliveryDays) {
+        if (product.estimatedDeliveryDays > maxDeliveryDays) {
+          maxDeliveryDays = product.estimatedDeliveryDays;
+        }
+      }
+    }
+    console.log(`[CHECKOUT] Calculated maxDeliveryDays from products: ${maxDeliveryDays} days`);
+
+    // Parse shipping details if provided (using dynamic maxDeliveryDays)
+    let parsedShippingDetails = null;
+    if (shippingDetails) {
+      parsedShippingDetails = {
+        estimatedDeliveryDays: shippingDetails.estimatedDeliveryDays || maxDeliveryDays,
+        deliveryDateRange: {
+          start: shippingDetails.deliveryDateStart ? new Date(shippingDetails.deliveryDateStart) : null,
+          end: shippingDetails.deliveryDateEnd ? new Date(shippingDetails.deliveryDateEnd) : null
+        },
+        shippingMethod: shippingDetails.shippingMethod || 'Standard',
+        shippingCost: shippingDetails.shippingCost || 0
+      };
+      console.log("Parsed shipping details:", parsedShippingDetails);
     }
 
     // If a pending checkout session already exists, return it (idempotent behavior)
@@ -1526,7 +1608,10 @@ router.post("/checkout", async (req, res) => {
             console.log(`Flat calculation: min(${coupon.discountValue}, ${subtotalAmount}) = $${discountAmount}`);
           }
 
-          totalAmount = subtotalAmount - discountAmount;
+          // Round discount and total to 2 decimal places to avoid floating-point artifacts
+          discountAmount = Math.round(discountAmount * 100) / 100;
+          totalAmount = Math.round((subtotalAmount - discountAmount) * 100) / 100;
+          
           console.log(`Final total: ${subtotalAmount} - ${discountAmount} = $${totalAmount}`);
           console.log(`=== END DISCOUNT CALCULATION ===\n`);
 
@@ -1857,7 +1942,7 @@ router.post("/checkout", async (req, res) => {
     const { v1: uuidv1 } = require('uuid');
 
     // Track max estimatedDeliveryDays across all items to compute expectedDeliveryDate
-    let maxDeliveryDays = 5; // safe default
+    maxDeliveryDays = 5; // reset before full product loop
 
     for (let item of cart.items) {
       const product = await Jewelry.findById(item.productId);
@@ -1867,6 +1952,7 @@ router.post("/checkout", async (req, res) => {
         const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
 
         // Accumulate max delivery days from product config (default 5 if not set)
+        // Fully dynamic: uses whatever value is in the database for this product
         const productDeliveryDays = product.estimatedDeliveryDays || 5;
         if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
 
@@ -1877,10 +1963,25 @@ router.post("/checkout", async (req, res) => {
           images: product.images || [],
           category: product.category,
           material: product.material,
+          metalType: product.metalType || product.metal || '-',
           price: itemPrice,
           cadCode: product.cadCode,
           slug: product.slug || null,        // SEO slug for product URL
-          selectedVariant: item.selectedVariant
+          selectedVariant: item.selectedVariant,
+          // Diamond/Stone Details
+          diamondDetails: {
+            shape: product.shape || item.selectedVariant?.shape || '-',
+            diamondType: product.diamondType || item.selectedVariant?.diamondType || '-',
+            cut: product.cut || item.selectedVariant?.cut || '-',
+            clarity: product.clarity || item.selectedVariant?.clarity || '-',
+            caratSize: product.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+            color: product.color || item.selectedVariant?.color || '-',
+            priceWithMargin: item.selectedVariant?.priceWithMargin || itemPrice || '-'
+          },
+          // Additional Details
+          ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+          estimatedDeliveryDays: productDeliveryDays,
+          packagingType: product.packagingType || '-'
         };
 
         // Legacy products array — kept for backwards compatibility
@@ -1895,7 +1996,7 @@ router.post("/checkout", async (req, res) => {
 
         // Sub-order: one per cart item, each with its own status & progress
         orderSubOrders.push({
-          subOrderId: uuidv1(),
+          subOrderId: generateSubOrderId(),
           productId: item.productId,
           quantity: item.quantity,
           type: product.type || 'Premade',
@@ -1917,7 +2018,7 @@ router.post("/checkout", async (req, res) => {
     const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
 
     const order = new Order({
-      orderId: uuidv1(),
+      orderId: generateOrderId(),
       customer: userId,
       products: orderProducts,
       subOrders: orderSubOrders,
@@ -1926,6 +2027,7 @@ router.post("/checkout", async (req, res) => {
       discount: discountAmount,
       coupon: cart.coupon || null,
       expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       shippingDetails: parsedShippingDetails || {
         estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
@@ -2225,13 +2327,47 @@ router.post("/checkout-with-payment", async (req, res) => {
       const itemTotal = itemPrice * item.quantity;
       subtotal += itemTotal;
 
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product.estimatedDeliveryDays || 5;
+      
+      // Build complete product details snapshot
+      const productDetails = {
+        title: product.title || product.name,
+        name: product.name || product.title,
+        description: product.description,
+        images: product.images || [],
+        category: product.category,
+        material: product.material,
+        metalType: product.metalType || product.metal || '-',
+        cadCode: product.cadCode,
+        slug: product.slug || null,
+        // Diamond/Stone Details
+        diamondDetails: {
+          shape: product.shape || item.selectedVariant?.shape || '-',
+          diamondType: product.diamondType || item.selectedVariant?.diamondType || '-',
+          cut: product.cut || item.selectedVariant?.cut || '-',
+          clarity: product.clarity || item.selectedVariant?.clarity || '-',
+          caratSize: product.caratSize || item.selectedVariant?.caratSize || item.selectedVariant?.carat || '-',
+          color: product.color || item.selectedVariant?.color || '-',
+          priceWithMargin: item.selectedVariant?.priceWithMargin || itemPrice || '-'
+        },
+        // Additional Details
+        ringSize: item.selectedVariant?.ringSize || item.selectedVariant?.size || '-',
+        estimatedDeliveryDays: productDeliveryDays,
+        packagingType: product.packagingType || '-'
+      };
+
+      const firstImage = (product.images && product.images.length > 0) ? product.images[0] : null;
+
       orderProducts.push({
         productId: item.productId,
         quantity: item.quantity,
         price: itemPrice,
         total: itemTotal,
         selectedVariant: item.selectedVariant,
-        engravingOptions: item.engravingOptions
+        engravingOptions: item.engravingOptions,
+        imageUrl: firstImage,
+        productDetails: productDetails
       });
     }
 
@@ -2396,16 +2532,48 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
+    // === BUILD SUB-ORDERS ===
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5; // default
+    for (const item of orderProducts) {
+      const product = await Jewelry.findById(item.productId).lean();
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
+      
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
+      orderSubOrders.push({
+        subOrderId: generateSubOrderId(),
+        productId: item.productId,
+        quantity: item.quantity,
+        type: product?.type || 'Premade',
+        priceAtTime: item.price || item.priceAtTime,
+        imageUrl: item.imageUrl,
+        productDetails: item.productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
+    }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     // === ORDER CREATION ===
 
     const order = new Order({
-      orderId: require('uuid').v1(),
+      orderId: generateOrderId(),
       customer: userId,
       products: orderProducts,
+      subOrders: orderSubOrders,
       total: total,
       subtotal: subtotal,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       paymentDetails: {
         method: paymentMethod,
         stripePaymentIntentId: paymentIntentId,
@@ -3395,7 +3563,10 @@ router.post("/checkout-with-payment", async (req, res) => {
             discountAmount = Math.min(coupon.discountValue, subtotalAmount);
           }
 
-          totalAmount = subtotalAmount - discountAmount;
+          // Round discount and total to 2 decimal places to avoid floating-point artifacts
+          discountAmount = Math.round(discountAmount * 100) / 100;
+          totalAmount = Math.round((subtotalAmount - discountAmount) * 100) / 100;
+          
           cart.coupon.discountAmount = discountAmount;
         }
       }
@@ -3590,19 +3761,50 @@ router.post("/checkout-with-payment", async (req, res) => {
       }
     }
 
+    // === BUILD SUB-ORDERS ===
+    const orderSubOrders = [];
+    let maxDeliveryDays = 5; // default
+    for (const item of updatedItems) {
+      const product = await Jewelry.findById(item.productId).lean();
+      // Fully dynamic: uses whatever value is in the database for this product
+      const productDeliveryDays = product?.estimatedDeliveryDays || 5;
+      
+      if (productDeliveryDays > maxDeliveryDays) maxDeliveryDays = productDeliveryDays;
+      
+      orderSubOrders.push({
+        subOrderId: generateSubOrderId(),
+        productId: item.productId,
+        quantity: item.quantity,
+        type: product?.type || 'Premade',
+        priceAtTime: item.priceAtTime,
+        imageUrl: item.imageUrl,
+        productDetails: item.productDetails,
+        engravingDetails: item.engravingOptions ? {
+          hasEngraving: true,
+          engravingText: item.engravingOptions.engravingText,
+          font: item.engravingOptions.font
+        } : { hasEngraving: false },
+        status: 'Pending',
+        progress: {}
+      });
+    }
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     // === CREATE ORDER ===
 
     const order = new Order({
-      orderId: require('uuid').v1(),
+      orderId: generateOrderId(),
       referenceId: require('uuid').v1(),
       customer: userId,
       products: updatedItems,
+      subOrders: orderSubOrders,
       total: totalAmount,
       subtotal: subtotalAmount,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
       shippingDetails: shippingDetails || {
-        estimatedDeliveryDays: 5,
+        estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
         shippingCost: 0
       },
