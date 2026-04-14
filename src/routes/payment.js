@@ -1015,7 +1015,8 @@ router.get("/success/:sessionId?", async (req, res) => {
 
     // Find the corresponding order
     const order = await Order.findOne({ stripeSessionId: sessionId })
-      .populate('customer', 'firstName lastName email');
+      .populate('customer', 'firstName lastName email')
+      .populate('subOrders.productDetails.packaging', 'packagingId title description imageUrl');
 
     if (!order) {
       return res.status(404).json({
@@ -1053,7 +1054,25 @@ router.get("/success/:sessionId?", async (req, res) => {
         total: order.total,
         paymentStatus: order.paymentStatus,
         customer: order.customer,
-        createdOn: order.createdOn
+        createdOn: order.createdOn,
+        subOrders: (order.subOrders || []).map(sub => ({
+          subOrderId: sub.subOrderId,
+          quantity: sub.quantity,
+          productDetails: {
+            productId: sub.productDetails?.productId,
+            name: sub.productDetails?.name,
+            images: sub.productDetails?.images,
+            packaging: sub.productDetails?.packaging
+              ? {
+                  _id: sub.productDetails.packaging._id,
+                  packagingId: sub.productDetails.packaging.packagingId,
+                  title: sub.productDetails.packaging.title,
+                  description: sub.productDetails.packaging.description,
+                  imageUrl: sub.productDetails.packaging.imageUrl
+                }
+              : null
+          }
+        }))
       },
       session: {
         id: session.id,
