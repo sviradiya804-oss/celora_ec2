@@ -488,8 +488,10 @@ router.put("/update", async (req, res) => {
       return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
-    const query = { userId, isCheckedOut: false };
-    if (sessionId) query.sessionId = sessionId;
+    // Prefer sessionId (most specific) when provided, else fall back to userId
+    const query = sessionId
+      ? { sessionId, isCheckedOut: { $ne: true } }
+      : { userId, isCheckedOut: { $ne: true } };
     const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
 
