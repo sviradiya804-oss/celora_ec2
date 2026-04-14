@@ -41,18 +41,40 @@ function getJewelryPrice(product, item) {
     // Non-engagement: addedDiamonds path
     const diamonds = product.addedDiamonds?.selectedDiamonds;
     if (Array.isArray(diamonds) && diamonds.length > 0) {
-        const diamond = diamonds[0];
-        if (Array.isArray(diamond?.metalPricing) && diamond.metalPricing.length > 0) {
+        // Filter to natural or lab diamond entry based on diamondType
+        const targetDiamond = diamonds.find(d => {
+            const name = (d.color || '').toLowerCase();
+            return isNatural ? !name.includes('lab') : name.includes('lab');
+        }) || diamonds[0];
+
+        if (Array.isArray(targetDiamond?.metalPricing) && targetDiamond.metalPricing.length > 0) {
             if (selectedMetalId) {
-                const metalEntry = diamond.metalPricing.find(m =>
+                // Try direct ObjectId match
+                let metalEntry = targetDiamond.metalPricing.find(m =>
                     m.metal && m.metal.toString() === selectedMetalId.toString()
                 );
+
+                // ObjectId didn't match — resolve metal name from pricing.metalPricing then match by name
+                if (!metalEntry && Array.isArray(product.pricing?.metalPricing)) {
+                    const pricingEntry = product.pricing.metalPricing.find(p => {
+                        const id = p.metal?.id || p.metal;
+                        return id && id.toString() === selectedMetalId.toString();
+                    });
+                    const metalName = pricingEntry?.metal?.name; // e.g. "14K" or "18K"
+                    if (metalName) {
+                        metalEntry = targetDiamond.metalPricing.find(m =>
+                            m.metal && m.metal.toString().toUpperCase().includes(metalName.toUpperCase())
+                        );
+                    }
+                }
+
                 if (metalEntry) {
                     const p = isNatural ? metalEntry.priceNatural : metalEntry.priceLab;
                     if (p > 0) return p;
                 }
             }
-            const firstMetal = diamond.metalPricing[0];
+            // Fallback: first metal entry
+            const firstMetal = targetDiamond.metalPricing[0];
             const p = isNatural ? firstMetal.priceNatural : firstMetal.priceLab;
             if (p > 0) return p;
         }
@@ -65,28 +87,13 @@ function getJewelryPrice(product, item) {
  * Helper function to calculate product price based on selected variations
  */
 function calculateProductPrice(product, selectedOptions) {
-    let finalPrice = 0;
-    if (selectedOptions?.metaldetail) {
-        const selectedMetalId = selectedOptions.metaldetail;
-        if (product.pricing && Array.isArray(product.pricing.metalPricing)) {
-            const pricingEntry = product.pricing.metalPricing.find(p => {
-                const metalId = p.metal?.id || p.metal;
-                return metalId && metalId.toString() === selectedMetalId.toString();
-            });
-            if (pricingEntry && pricingEntry.finalPrice) {
-                finalPrice = pricingEntry.finalPrice.natural || pricingEntry.finalPrice.lab;
-                if (finalPrice && finalPrice > 0) return finalPrice;
-            }
-        }
-    }
-    if ((!finalPrice || finalPrice <= 0) && product.price) {
-        finalPrice = product.price;
-    }
-    // Fallback to the full two-rule pricing engine
-    if (!finalPrice || finalPrice <= 0) {
-        finalPrice = getJewelryPrice(product, { selectedVariant: { selectedOptions } });
-    }
-    return finalPrice || 0;
+    // Always use the two-rule engine (getJewelryPrice) as the primary source.
+    // engagement rings  → pricing.metalPricing[n].finalPrice.{natural|lab}
+    // all other jewelry → addedDiamonds.selectedDiamonds[n].metalPricing[n].priceNatural|priceLab
+    const enginePrice = getJewelryPrice(product, { selectedVariant: { selectedOptions } });
+    if (enginePrice && enginePrice > 0) return enginePrice;
+
+    return product.price || 0;
 }
 
 /**
