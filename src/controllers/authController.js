@@ -55,38 +55,41 @@ exports.register = async (req, res, next) => {
     next(new ApiError(500, err.message));
   }
 };
-// @route   POST /api/auth/resetPassword
+// @route   PUT /api/auth/reset-password/:token
 exports.resetPassword = async (req, res) => {
-  const resetToken = req.params.token;
+  try {
+    const resetToken = req.params.token;
 
-  const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex');
-
-  // 1. Find user by hashed token
-  const user = await User.findOne({
-    resetPasswordToken: hashedToken,
-    resetPasswordExpire: { $gt: Date.now() }
-  });
-
-  if (!user) {
-    return res.status(400).json({ message: 'Invalid or expired token' });
-  }
-
-  // 2. Update only password and reset fields
-  await User.updateOne(
-    { _id: user._id },
-    {
-      $set: {
-        password: req.body.password
-      },
-      $unset: {
-        resetPasswordToken: '',
-        resetPasswordExpire: ''
-      },
-      $inc: { tokenVersion: 1 }
+    if (!req.body.password) {
+      return res.status(400).json({ message: 'Password is required' });
     }
-  );
 
-  res.status(200).json({ message: 'Password reset successful' });
+    const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex');
+
+    // 1. Find user by hashed token
+    const user = await User.findOne({
+      resetPasswordToken: hashedToken,
+      resetPasswordExpire: { $gt: Date.now() }
+    });
+
+    if (!user) {
+      return res.status(400).json({ message: 'Invalid or expired token' });
+    }
+
+    // 2. Set password and reset fields, then save to trigger pre-save middleware for hashing
+    user.password = req.body.password;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    
+    // Save will trigger pre-save middleware which hashes the password
+    await user.save({ validateBeforeSave: false });
+
+    res.status(200).json({ message: 'Password reset successful' });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    res.status(500).json({ message: 'Failed to reset password' });
+  }
 };
 
 // @route   POST /api/auth/login
@@ -186,12 +189,15 @@ exports.forgetPassword = async (req, res) => {
     const resetToken = user.getResetPasswordToken();
     await user.save({ validateBeforeSave: false });
 
-    const resetUrl = `${req.protocol}://${req.get('host')}/api/v1/auth/reset-password/${resetToken}`;
+    const resetUrl = `https://celorajewelry.com/reset-password?token=${resetToken}`;
 
-    // Use your specialized function:
-    await sendPasswordResetEmail(user.email, resetUrl, user.name);
+    res.status(202).json({ message: 'Password reset request accepted. Check your email shortly.' });
 
-    res.status(200).json({ message: 'Reset link sent to email' });
+    await sendPasswordResetEmail(user.email, resetUrl, user.name).catch((emailError) => {
+
+      console.error(`Failed to send password reset email to ${email}:`, emailError);
+
+    });
   } catch (err) {
     console.error(err);
 
@@ -202,7 +208,7 @@ exports.forgetPassword = async (req, res) => {
       await user.save({ validateBeforeSave: false });
     }
 
-    res.status(500).json({ message: 'Failed to send reset email' });
+    res.status(500).json({ message: 'Failed to process reset request' });
   }
 };
 
