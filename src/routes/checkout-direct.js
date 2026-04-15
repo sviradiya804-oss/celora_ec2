@@ -364,8 +364,12 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
 
     // Create order first
     const orderSubOrders = [];
+    let maxDeliveryDays = 5; // accumulate max across all products
     for (const itemData of itemsWithPrices) {
       const { product, quantity, selectedVariant, productId } = itemData;
+      if (product && product.estimatedDeliveryDays && product.estimatedDeliveryDays > maxDeliveryDays) {
+        maxDeliveryDays = product.estimatedDeliveryDays;
+      }
       const calculatedPrice = itemData.unitPrice || itemData.priceAtTime || 0;
       if (product) {
         // Extract Details
@@ -454,6 +458,7 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
             diamondType: diamondType,
             packaging: itemData.packaging || null,
             packagingType: product.packagingType || '-',
+            estimatedDeliveryDays: product.estimatedDeliveryDays || 5,
             // Diamond details from cart item (custom diamond stock_id, prices, specs)
             diamondDetails: {
               ...(itemData.diamondDetails || {}),
@@ -476,6 +481,8 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       }
     }
 
+    const expectedDeliveryDate = new Date(Date.now() + maxDeliveryDays * 24 * 60 * 60 * 1000);
+
     const order = new Order({
       orderId: generateOrderId(),
       customer: userId || cart.userId || null,
@@ -484,8 +491,10 @@ router.post('/create-payment-intent-from-cart', async (req, res) => {
       subtotal: subtotal,
       discount: discountAmount,
       coupon: cart.coupon || null,
+      expectedDeliveryDate,
+      estimatedDeliveryDays: maxDeliveryDays,
       shippingDetails: shippingDetails || {
-        estimatedDeliveryDays: 5,
+        estimatedDeliveryDays: maxDeliveryDays,
         shippingMethod: 'Standard',
         shippingCost: 0
       },
