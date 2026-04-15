@@ -339,13 +339,13 @@ router.post("/add", async (req, res) => {
       || 0;
 
     // For Custom-type jewelry (e.g. engagement rings with user-selected diamonds),
-    // automatically add the diamond's customer-facing markup price to the setting price.
+    // add the diamond's price (as shown on product page) to the setting price.
     // Premade jewelry already has the diamond baked into its price — don't double-count.
-    if (product.type === 'Custom' && diamondDetails?.markup_price > 0) {
+    if (product.type === 'Custom' && diamondDetails?.price > 0) {
       // If no explicit price was provided by the frontend, add diamond price to setting price
       // If frontend already sent a combined price, trust it (don't double-add)
       if (!price) {
-        calculatedPrice += Number(diamondDetails.markup_price);
+        calculatedPrice += Number(diamondDetails.price);
       }
     }
 
@@ -479,7 +479,7 @@ router.post("/add", async (req, res) => {
 // Update quantity
 router.put("/update", async (req, res) => {
   try {
-    const { sessionId, itemId, productId, quantity, engravingOptions, diamondDetails } = req.body;
+    const { sessionId, itemId, productId, quantity, engravingOptions, diamondDetails, packagingId } = req.body;
 
     let userId;
     try {
@@ -488,8 +488,10 @@ router.put("/update", async (req, res) => {
       return res.status(err.status || 401).json({ error: err.message || "Invalid or expired token" });
     }
 
-    const query = { userId, isCheckedOut: false };
-    if (sessionId) query.sessionId = sessionId;
+    // Prefer sessionId (most specific) when provided, else fall back to userId
+    const query = sessionId
+      ? { sessionId, isCheckedOut: { $ne: true } }
+      : { userId, isCheckedOut: { $ne: true } };
     const cart = await Cart.findOne(query);
     if (!cart) return res.status(404).json({ error: "Cart not found" });
 
@@ -518,6 +520,7 @@ router.put("/update", async (req, res) => {
     if (!item) return res.status(404).json({ error: "Item not found in cart" });
 
     item.quantity = quantity;
+    if (packagingId) item.packaging = packagingId;
     if (engravingOptions) item.engravingOptions = engravingOptions;
     
     // Transform diamondDetails to fix boolean casting issues
